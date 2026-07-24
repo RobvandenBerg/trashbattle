@@ -31,6 +31,19 @@ function updateLoadedImagesInfo()
 function setLoadableImage(url,initializing)
 {
 	imagesToBeLoaded++;
+	if(url.indexOf('sprites/') === 0 && window.trashBattleSpriteAtlasImages)
+	{
+		images[url] = window.trashBattleSpriteAtlasImages[url];
+		if(!images[url])
+		{
+			throw new Error('SPRITE_ATLAS_ENTRY_MISSING: ' + url);
+		}
+		if(initializing)
+		{
+			Promise.resolve().then(newImageLoaded);
+		}
+		return;
+	}
 	images[url] = new Image();
 	images[url].src = url;
 	if(initializing)
@@ -44,6 +57,15 @@ function loadImage(url)
 {
 	if(images[url])
 	{
+		return images[url];
+	}
+	if(url.indexOf('sprites/') === 0 && window.trashBattleSpriteAtlasImages)
+	{
+		images[url] = window.trashBattleSpriteAtlasImages[url];
+		if(!images[url])
+		{
+			throw new Error('SPRITE_ATLAS_ENTRY_MISSING: ' + url);
+		}
 		return images[url];
 	}
 	images[url] = new Image();

@@ -1,0 +1,13 @@
+<IfModule mod_headers.c>
+	<FilesMatch "\.(?:html?)$">
+		Header always set Cache-Control "no-cache, must-revalidate"
+	</FilesMatch>
+
+	<FilesMatch "\.(?:js|mjs|css|json)$">
+		Header always set Cache-Control "no-store"
+	</FilesMatch>
+
+	<FilesMatch "\.(?:png|jpe?g|gif|webp|avif|svg|ico|mp3|ogg|wav|woff2?)$">
+		Header always set Cache-Control "public, max-age=2592000"
+	</FilesMatch>
+</IfModule>

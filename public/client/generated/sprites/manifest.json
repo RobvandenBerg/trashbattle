@@ -1,0 +1,1617 @@
+{
+  "pageDimensions": [
+    {
+      "height": 683,
+      "width": 2042
+    }
+  ],
+  "pageSize": 2048,
+  "pages": [
+    "atlas-0-e4c490d248c14b10.png"
+  ],
+  "sprites": {
+    "banana/stand_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 260,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "banana/stand_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 326,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "banana/stunned.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 392,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "banana/walk_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 1269,
+          "y": 390
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "banana/walk_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 1527,
+          "y": 390
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "bar/hit.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 32,
+          "page": 0,
+          "width": 32,
+          "x": 1404,
+          "y": 586
+        }
+      ],
+      "height": 32,
+      "width": 32
+    },
+    "bar/left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 16,
+          "page": 0,
+          "width": 1,
+          "x": 762,
+          "y": 652
+        }
+      ],
+      "height": 16,
+      "width": 1
+    },
+    "bar/middle.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 16,
+          "page": 0,
+          "width": 16,
+          "x": 744,
+          "y": 652
+        }
+      ],
+      "height": 16,
+      "width": 16
+    },
+    "bar/right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 16,
+          "page": 0,
+          "width": 1,
+          "x": 765,
+          "y": 652
+        }
+      ],
+      "height": 16,
+      "width": 1
+    },
+    "basketball/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1556,
+          "y": 2
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "bowlingball/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1686,
+          "y": 2
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "bowlingball/normal2.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1816,
+          "y": 2
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "bowlingball/normal3.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 2,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "bowlingball/normal4.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 132,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "coin/gain.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 512,
+          "x": 1042,
+          "y": 2
+        }
+      ],
+      "height": 128,
+      "width": 512
+    },
+    "coin/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 262,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "egg/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 458,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "fish/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 392,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "fish/normal2.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 522,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "heart/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 652,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "ranking/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 50,
+          "page": 0,
+          "width": 50,
+          "x": 1307,
+          "y": 586
+        }
+      ],
+      "height": 50,
+      "width": 50
+    },
+    "robdeprop/stand_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 524,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "robdeprop/stand_right.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 782,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "robdeprop/stand_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 590,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "robdeprop/stunned.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 912,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "robdeprop/stunned.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 656,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "robdeprop/stunned2.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1042,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "robdeprop/walk_left.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1172,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "robdeprop/walk_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 722,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "robdeprop/walk_left2.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1302,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "robdeprop/walk_right.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1432,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "robdeprop/walk_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 64,
+          "x": 788,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 64
+    },
+    "robdeprop/walk_right2.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1562,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "star/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1692,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "tnt/normal.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 1822,
+          "y": 260
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "tnt/normal2.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 2,
+          "y": 390
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "tnt/normal3.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 132,
+          "y": 390
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "trashbag/stand_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 262,
+          "y": 390
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "trashbag/stand_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 392,
+          "y": 390
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "trashbag/stunned.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 522,
+          "y": 390
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "trashbag/walk_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 652,
+          "y": 390
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "trashbag/walk_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 128,
+          "page": 0,
+          "width": 128,
+          "x": 782,
+          "y": 390
+        }
+      ],
+      "height": 128,
+      "width": 128
+    },
+    "trashcan/1st.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 80,
+          "page": 0,
+          "width": 43,
+          "x": 1224,
+          "y": 390
+        }
+      ],
+      "height": 80,
+      "width": 43
+    },
+    "trashcan/2nd.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 59,
+          "page": 0,
+          "width": 43,
+          "x": 1262,
+          "y": 586
+        }
+      ],
+      "height": 59,
+      "width": 43
+    },
+    "trashcan/3rd.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 40,
+          "page": 0,
+          "width": 43,
+          "x": 1359,
+          "y": 586
+        }
+      ],
+      "height": 40,
+      "width": 43
+    },
+    "trashcan/closed.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 97,
+          "page": 0,
+          "width": 50,
+          "x": 912,
+          "y": 390
+        }
+      ],
+      "height": 97,
+      "width": 50
+    },
+    "trashcan/hit_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 97,
+          "page": 0,
+          "width": 50,
+          "x": 964,
+          "y": 390
+        }
+      ],
+      "height": 97,
+      "width": 50
+    },
+    "trashcan/hit_left2.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 97,
+          "page": 0,
+          "width": 50,
+          "x": 1016,
+          "y": 390
+        }
+      ],
+      "height": 97,
+      "width": 50
+    },
+    "trashcan/hit_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 97,
+          "page": 0,
+          "width": 50,
+          "x": 1068,
+          "y": 390
+        }
+      ],
+      "height": 97,
+      "width": 50
+    },
+    "trashcan/hit_right2.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 97,
+          "page": 0,
+          "width": 50,
+          "x": 1120,
+          "y": 390
+        }
+      ],
+      "height": 97,
+      "width": 50
+    },
+    "trashcan/open.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 97,
+          "page": 0,
+          "width": 50,
+          "x": 1172,
+          "y": 390
+        }
+      ],
+      "height": 97,
+      "width": 50
+    },
+    "trashcan/trashcan_stars.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 24,
+          "page": 0,
+          "width": 300,
+          "x": 442,
+          "y": 652
+        }
+      ],
+      "height": 24,
+      "width": 300
+    },
+    "trashmanblue/stand_down.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 256,
+          "page": 0,
+          "width": 128,
+          "x": 2,
+          "y": 2
+        }
+      ],
+      "height": 256,
+      "width": 128
+    },
+    "trashmanblue/stand_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 854,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanblue/stand_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 888,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanblue/stand_up.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1602,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "trashmanblue/stunned.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 922,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanblue/walk_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 1785,
+          "y": 390
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmanblue/walk_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 2,
+          "y": 520
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmanblue/win.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 256,
+          "page": 0,
+          "width": 128,
+          "x": 132,
+          "y": 2
+        }
+      ],
+      "height": 256,
+      "width": 128
+    },
+    "trashmangreen/stand_down.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 256,
+          "page": 0,
+          "width": 128,
+          "x": 262,
+          "y": 2
+        }
+      ],
+      "height": 256,
+      "width": 128
+    },
+    "trashmangreen/stand_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 956,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmangreen/stand_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 990,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmangreen/stand_up.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1624,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "trashmangreen/stunned.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 1024,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmangreen/walk_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 260,
+          "y": 520
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmangreen/walk_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 518,
+          "y": 520
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmangreen/win.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 256,
+          "page": 0,
+          "width": 128,
+          "x": 392,
+          "y": 2
+        }
+      ],
+      "height": 256,
+      "width": 128
+    },
+    "trashmanred/stand_down.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 256,
+          "page": 0,
+          "width": 128,
+          "x": 522,
+          "y": 2
+        }
+      ],
+      "height": 256,
+      "width": 128
+    },
+    "trashmanred/stand_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 1058,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanred/stand_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 1092,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanred/stand_up.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1646,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "trashmanred/stunned.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 1126,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanred/walk_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 776,
+          "y": 520
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmanred/walk_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 1034,
+          "y": 520
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmanred/win.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 256,
+          "page": 0,
+          "width": 128,
+          "x": 652,
+          "y": 2
+        }
+      ],
+      "height": 256,
+      "width": 128
+    },
+    "trashmanyellow/stand_down.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 256,
+          "page": 0,
+          "width": 128,
+          "x": 782,
+          "y": 2
+        }
+      ],
+      "height": 256,
+      "width": 128
+    },
+    "trashmanyellow/stand_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 1160,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanyellow/stand_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 1194,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanyellow/stand_up.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1668,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "trashmanyellow/stunned.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 32,
+          "x": 1228,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 32
+    },
+    "trashmanyellow/walk_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 1292,
+          "y": 520
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmanyellow/walk_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 1550,
+          "y": 520
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmanyellow/walkright.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 64,
+          "page": 0,
+          "width": 256,
+          "x": 2,
+          "y": 586
+        }
+      ],
+      "height": 64,
+      "width": 256
+    },
+    "trashmanyellow/win.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 256,
+          "page": 0,
+          "width": 128,
+          "x": 912,
+          "y": 2
+        }
+      ],
+      "height": 256,
+      "width": 128
+    },
+    "triniatecharacter/attack_down.gif": {
+      "frames": [
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1690,
+          "y": 586
+        },
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1712,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/attack_left.gif": {
+      "frames": [
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1734,
+          "y": 586
+        },
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1756,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/attack_right.gif": {
+      "frames": [
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1778,
+          "y": 586
+        },
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1800,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/attack_up.gif": {
+      "frames": [
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1822,
+          "y": 586
+        },
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1844,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/hurt_down.gif": {
+      "frames": [
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1866,
+          "y": 586
+        },
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1888,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/hurt_left.gif": {
+      "frames": [
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1910,
+          "y": 586
+        },
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1932,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/hurt_right.gif": {
+      "frames": [
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1954,
+          "y": 586
+        },
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1976,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/hurt_up.gif": {
+      "frames": [
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 1998,
+          "y": 586
+        },
+        {
+          "durationMs": 200,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 2020,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/stand_down.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 2,
+          "y": 652
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/stand_left.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 24,
+          "y": 652
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/stand_right.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 46,
+          "y": 652
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/stand_up.gif": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 68,
+          "y": 652
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/walk_down.gif": {
+      "frames": [
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 90,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 112,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 134,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 156,
+          "y": 652
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/walk_left.gif": {
+      "frames": [
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 178,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 200,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 222,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 244,
+          "y": 652
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/walk_left.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 80,
+          "x": 1438,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 80
+    },
+    "triniatecharacter/walk_right.gif": {
+      "frames": [
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 266,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 288,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 310,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 332,
+          "y": 652
+        }
+      ],
+      "height": 30,
+      "width": 20
+    },
+    "triniatecharacter/walk_right.png": {
+      "frames": [
+        {
+          "durationMs": 0,
+          "height": 30,
+          "page": 0,
+          "width": 80,
+          "x": 1520,
+          "y": 586
+        }
+      ],
+      "height": 30,
+      "width": 80
+    },
+    "triniatecharacter/walk_up.gif": {
+      "frames": [
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 354,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 376,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 398,
+          "y": 652
+        },
+        {
+          "durationMs": 300,
+          "height": 30,
+          "page": 0,
+          "width": 20,
+          "x": 420,
+          "y": 652
+        }
+      ],
+      "height": 30,
+      "width": 20
+    }
+  },
+  "version": 1
+}

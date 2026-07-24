@@ -1,0 +1,11 @@
+{
+  "sourceDir": "public/client/sprites",
+  "outputDir": "public/client/generated/sprites",
+  "maxPageSize": 2048,
+  "padding": 2,
+  "includeExtensions": [".png", ".gif", ".jpg", ".jpeg", ".webp"],
+  "excludePatterns": [
+    ".orig.",
+    "Thumbs.db"
+  ]
+}

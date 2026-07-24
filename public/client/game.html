@@ -2,26 +2,30 @@
 <head>
 <meta name="viewport" content="min-width=600, user-scalable=no" />
 <title>Trash Battle</title>
-<script src="js/common.js"> </script>
-<script src="js/howler.min.js"> </script>
 <script>
-if(!QueryString.id)
-{
-	window.location = 'index.html?msg='+encodeURI('R U A H4CKER?');
+if (window.location.hostname === "trashbattle.com") {
+	var http3Url = new URL(window.location.href);
+	http3Url.hostname = "www.trashbattle.com";
+	window.location.replace(http3Url.href);
 }
-var gameid = QueryString.id;
 </script>
+<script src="js/howler.min.js"> </script>
+<script type="module" src="js/sprite-atlas-bootstrap.mjs?v=atlas-20260723"></script>
+<script type="module" src="js/room-bootstrap.mjs"></script>
+<script type="module" src="js/startup-gate.mjs"></script>
+<script type="module" src="js/easy-multiplayer-session.mjs?v=input-delay-1-20260723"></script>
+<script type="module" src="js/canvas-pointer-controller.mjs"></script>
 <script>var serverTimeDifference = 100;</script>
-<script src="//cdn.webrtc-experiment.com/meeting.js"></script>
-<script src="https://cdn.firebase.com/v0/firebase.js"></script>
-<script src="js/socket.io.js"> </script>
 <script src="js/level.js"></script>
-<script src="js/chat.js"></script>
 <script src="js/game.js"></script>
-<script src="js/sound.js"></script>
-<script src="js/resources.js"> </script>
+<script src="js/sound.js?v=lazy-music-20260723"></script>
+<script src="js/resources.js?v=atlas-20260723"> </script>
 <script>
 var loaded = false;
+var loggedIn = false;
+var mobile = false;
+var uname = null;
+var m = false;
 var userid = null;
 var sessid = null;
 var p = false;
@@ -29,6 +33,39 @@ var chatEnabled = false;
 var server = null;
 var port = null;
 var connected = false;
+var localClaimedSlot = null;
+
+function joinGame() {
+	if(typeof window.trashBattleSetLocalClaimSlot != 'function') { return; }
+	var occupied = {};
+	for(var i in game.getPlayers()) {
+		occupied[game.getPlayers()[i].slot] = true;
+	}
+	for(var slot = 0; slot < game.getMaxPlayers(); slot++) {
+		if(!occupied[slot]) {
+			claimGameSlot(slot);
+			return;
+		}
+	}
+}
+
+function leaveGame() {
+	localClaimedSlot = null;
+	if(typeof window.trashBattleSetLocalClaimSlot == 'function') {
+		window.trashBattleSetLocalClaimSlot(null);
+	}
+}
+
+function claimGameSlot(slot) {
+	localClaimedSlot = slot;
+	if(typeof window.trashBattleSetLocalClaimSlot == 'function') {
+		window.trashBattleSetLocalClaimSlot(slot);
+	}
+}
+
+function profile_picture_url() {
+	return 'images/default_profile_picture.png';
+}
 
 var debugmode = false;
 
@@ -44,122 +81,6 @@ if (soundBool != '') {
 }
 
 var font = "wf_segoe-ui_normal,'Segoe UI',Segoe,'Segoe WP',Tahoma,Verdana,Arial,sans-serif";
-
-var messagebacklog = [];
-var maxMessages = 50;
-  
-function show_message(message, silent) {
-	var div = document.createElement("div");
-	div.className = 'chatmessage';
-	var sender = message.sender;
-	var iconstring = '';
-	if(sender.icon) {
-		iconstring += '<img src="images/icons/'+sender.icon+'"> ';
-	}
-	div.innerHTML = iconstring + '<span style="font-weight: bold; color: '+sender.usernameColor+';">' + sender.username + ':</span> ' + message.message;
-	document.getElementById('messages').insertBefore(div,document.getElementById('messages').firstChild);
-	
-	messagebacklog.push(message);
-	if(messagebacklog.length > maxMessages) {
-		messagebacklog.splice(0,messagebacklog.length - maxMessages);
-		document.getElementById('messages').removeChild(document.getElementById('messages').lastChild);
-	}
-	if (!silent) {
-		//console.log('b ' + messageSound.currentTime);
-		//console.log('hoi: ');
-		//console.log(messageSound.currentTime);
-		//console.log(messageSound);
-		//messageSound.currentTime = 0;
-		if (sound) {
-			playSound('messageSound');
-		}
-	}
-}
-
-//console.log('a ' + messageSound.currentTime);
-
-function show_people(data) {
-	var node = document.getElementById('people');
-	
-	while (node.hasChildNodes()) {
-		node.removeChild(node.lastChild);
-	}
-	
-	var amountOfPeople = data.length;
-	
-	document.getElementById('onlineUsersTotal').innerHTML = '(' + amountOfPeople + ')';
-	
-	data.forEach(displayArrayElements);
-	function displayArrayElements(element, index, array) {
-		var div = document.createElement("div");
-		div.className = 'user';
-		div.innerHTML = "<span style='spanlink' onclick='leaveTo(\"./profile.html?username="+element.username+"\");'>"+element.username+"</span>";
-		div.style.color = element.usernameColor;
-		document.getElementById('people').appendChild(div);
-	}
-}
-
-function leaveTo(url)
-{
-	if(window.confirm('Are you sure you want to quit the game and go there?'))
-	{
-		window.location = url;
-	}
-}
-
-  
-function connect() {
-		var url = server+':'+port;
-		game.connect(url);
-		chat.connect(url, show_message, show_people);
-}
-	
-function join() {
-	var name = document.getElementById("username").value;
-	chat.join(name);
-	document.getElementById('username').value = '';
-}
-	
-function send() {
-	var msg = document.getElementById('message');
-	if(msg.value == '/debug')
-	{
-		// For testing purposes
-		msg.value = '';
-		debugmode = true;
-		return;
-	}
-	chat.send(msg.value);
-	msg.value = '';
-	if(game.state == 'game' && document.activeElement != document.body)
-	{
-		document.activeElement.blur();
-		document.body.focus();
-	}
-}
-	
-function changeUsernameColor() {
-	var newColor = window.prompt('What should your new username color be?');
-	chat.changeUsernameColor(newColor);
-}
-	
-function joinGame() {
-	game.join();
-}
-	
-function leaveGame() {
-	game.leave();
-}
-	
-function canSendMessages(bool) {
-	if(bool) {
-		document.getElementById('messagebar').style.display = 'block';
-		document.getElementById('nochatmessage').style.display = 'none';
-		return;
-	}
-	document.getElementById('messagebar').style.display = 'none';
-	document.getElementById('nochatmessage').style.display = 'block';
-}
 
 function setCookie(name, value, expireDays) {
     var d = new Date();
@@ -412,6 +333,13 @@ body {
 	padding-left: 2px;
 	padding-right: 2px;
 }
+#share-room-button
+{
+	float: right;
+	cursor: pointer;
+	height: 25px;
+	margin-right: 5px;
+}
 
 .itemcontainer
 {
@@ -512,47 +440,6 @@ var sidebarWidth;
 
 var extraButtonsPanelHeight = 0;
 
-function interpolate(time1,entity1,time2,entity2,currentTime,calculateAngle) {
-	// We assume here that the entity exists in both entity1 and entity2
-	if(!currentTime) {
-		currentTime = game.calculateServerTime();
-	}
-	
-	if(Math.abs(Math.abs(entity1.x - entity2.x) - game.level.levelWidth) < 100 && Math.abs(entity1.y - entity2.y) < 100)
-	{
-		// Over the edge warp
-		console.log('Warp compromised');
-		if(entity1.x < 0)
-		{
-			entity1.x += game.level.levelWidth;
-		}
-		else
-		{
-			entity1.x -= game.level.levelWidth;
-		}
-	}
-	
-	var x = Math.round(entity1.x + (entity2.x - entity1.x)/(time2 - time1)*(currentTime - time1));
-	var y = Math.round(entity1.y + (entity2.y - entity1.y)/(time2 - time1)*(currentTime - time1));
-	
-	var angle = 0;
-	
-	if(calculateAngle)
-	{
-		var angle = Math.round(entity1.angle + (entity2.angle - entity1.angle)/(time2 - time1)*(currentTime - time1));
-	}
-
-	if (Math.abs(entity1.x - entity2.x) > 500 || Math.abs(entity1.y - entity2.y) > 500) {
-		console.log('WARP DETECTED');
-		return {x: entity1.x, y: entity1.y, angle: entity1.angle};
-	}
-	
-	return {x: x, y: y, angle: angle};
-}
-
-var oldmode = false;
-var ticktime = 75;
-
 var frameTickTime = 50;
 var lastFrameTick = 0;
 
@@ -609,50 +496,22 @@ function updateCameraCoordinates()
 
 var savectx;
 
-function drawGame(timestamp) {
+function drawGame(timestamp, nextPacket) {
 	ctx.fillStyle = "#FF0000";
 	ctx.fillRect(0,0,gameWidth,gameHeight);
 	ctx.drawImage(loadImage('backgrounds/background2.png'),0,0,gameWidth,gameHeight);
 	sidebarcontainer.style.width = viewportWidth - gameWidth + 'px';
 	
-	var gamePlayers = game.getPlayers();
-	
-	var currentTime = new Date().getTime();
-	var currentServerTime = game.calculateServerTime(currentTime);
-	var currentRenderTime = currentServerTime - ticktime;
-	
-	var prevPacket = null;
-	var nextPacket = null;
-	
-	var noInterPolateReason = 'Behind!';
-	var noInterPolate = false;
-	
+	if(!nextPacket) { return; }
+	var gamePlayers = nextPacket.players;
+	var currentRenderTime = nextPacket.renderTime.timeMs;
 	var frameTick = false;
-	if(currentTime - lastFrameTick > frameTickTime) {
+	game.level = nextPacket.level;
+	if(currentRenderTime - lastFrameTick >= frameTickTime) {
 		frameTick = true;
-		lastFrameTick = currentTime;
+		lastFrameTick = currentRenderTime;
 	}
-	
-	for(var i in game.packets) {
-		if(game.packets[i].time > currentRenderTime) {
-			nextPacket = game.packets[i];
-			if(i > 0) {
-				prevPacket = game.packets[i-1];
-			}
-			break;
-		}
-	}
-	if(!nextPacket) {
-		noInterPolateReason = 'In front!';
-		nextPacket = game.packets[game.packets.length - 1];
-		noInterPolate = true;
-	}
-	
-	if(!prevPacket) {
-		console.log('Warning: No interpolate! Reason: '+noInterPolateReason);
-		noInterPolate = true;
-	}
-	
+
 	for(var playerUsername in players) {
 		// Set the updated status to false for each player
 		players[playerUsername].updated = false;
@@ -666,7 +525,7 @@ function drawGame(timestamp) {
 		items[identifier].updated = false;
 	}
 	
-	if(!prevPacket || oldmode) {
+	{
 		// Just update directly
 		
 		// PLAYERS
@@ -760,149 +619,6 @@ function drawGame(timestamp) {
 		}
 	}
 	
-	if(prevPacket && !oldmode)
-	{
-		// Interpolate code
-		for(var i in nextPacket.players)
-		{
-			var playerUsername = nextPacket.players[i].username;
-			for(var j in prevPacket.players)
-			{
-				if(prevPacket.players[j].username == nextPacket.players[i].username)
-				{
-					// Update the player
-
-					// interpolate(time1,entity1,time2,entity2,currentTime)
-					var result = interpolate(prevPacket.time,prevPacket.players[j],nextPacket.time,nextPacket.players[i],currentRenderTime);
-					
-					
-					if(players[playerUsername])
-					{
-						players[playerUsername].x = result.x;
-						players[playerUsername].y = result.y;
-						players[playerUsername].setCurrentSprite(nextPacket.players[i].sprite);
-						players[playerUsername].height = nextPacket.players[i].height;
-						players[playerUsername].dead = nextPacket.players[i].dead;
-						players[playerUsername].intrashcan = nextPacket.players[i].intrashcan;
-						players[playerUsername].invincibility = nextPacket.players[i].invincibility;
-						players[playerUsername].close = nextPacket.players[i].close;
-						players[playerUsername].starred = nextPacket.players[i].starred;
-						players[playerUsername].lives = nextPacket.players[i].lives;
-						if(frameTick)
-						{
-							players[playerUsername].frameTick();
-						}
-						players[playerUsername].updated = true;
-					}
-					else
-					{
-						var p = new player(nextPacket.players[i].username,nextPacket.players[i].x,nextPacket.players[i].y);
-						p.loadSprites(nextPacket.players[i].character);
-						p.setCurrentSprite(nextPacket.players[i].sprite);
-						p.height = nextPacket.players[i].height;
-						p.dead = nextPacket.players[i].dead;
-						p.intrashcan = nextPacket.players[i].intrashcan;
-						p.invincibility = nextPacket.players[i].invincibility;
-						p.close = nextPacket.players[i].close;
-						p.starred = nextPacket.players[i].starred;
-						p.lives = nextPacket.players[i].lives;
-						players[playerUsername] = p;
-					}
-				}
-			}
-			
-		}
-		
-		// ENEMIES
-		for(var i in nextPacket.enemies)
-		{
-			var identifier = nextPacket.enemies[i].identifier;
-			for(var j in prevPacket.enemies)
-			{
-				if(prevPacket.enemies[j].identifier == nextPacket.enemies[i].identifier)
-				{
-					// Update the enemy
-
-					// interpolate(time1,entity1,time2,entity2,currentTime)
-					var result = interpolate(prevPacket.time,prevPacket.enemies[j],nextPacket.time,nextPacket.enemies[i],currentRenderTime,true);
-					
-					
-					if(enemies[identifier])
-					{
-						enemies[identifier].x = result.x;
-						enemies[identifier].y = result.y;
-						enemies[identifier].angle = result.angle;
-						enemies[identifier].setCurrentSprite(nextPacket.enemies[i].sprite);
-						enemies[identifier].height = nextPacket.enemies[i].height;
-						enemies[identifier].intrashcan = nextPacket.enemies[i].intrashcan;
-						if(frameTick)
-						{
-							enemies[identifier].frameTick();
-						}
-						enemies[identifier].updated = true;
-					}
-					else
-					{
-						var e = new enemy(nextPacket.enemies[i].identifier,nextPacket.enemies[i].x,nextPacket.enemies[i].y);
-						e.loadSprites(nextPacket.enemies[i].character);
-						e.setCurrentSprite(nextPacket.enemies[i].sprite);
-						e.height = nextPacket.enemies[i].height;
-						e.intrashcan = nextPacket.enemies[i].intrashcan;
-						e.angle = nextPacket.enemies[i].angle;
-						enemies[identifier] = e;
-					}
-				}
-			}
-			
-		}
-		
-		// ITEMS
-		for(var i in nextPacket.items)
-		{
-			var identifier = nextPacket.items[i].identifier;
-			for(var j in prevPacket.items)
-			{
-				if(prevPacket.items[j].identifier == nextPacket.items[i].identifier)
-				{
-					// Update the item
-
-					// interpolate(time1,entity1,time2,entity2,currentTime)
-					var result = interpolate(prevPacket.time,prevPacket.items[j],nextPacket.time,nextPacket.items[i],currentRenderTime,true);
-					
-					
-					if(items[identifier])
-					{
-						items[identifier].x = result.x;
-						items[identifier].y = result.y;
-						items[identifier].angle = result.angle;
-						items[identifier].setCurrentSprite(nextPacket.items[i].sprite);
-						items[identifier].height = nextPacket.items[i].height;
-						items[identifier].intrashcan = nextPacket.items[i].intrashcan;
-						items[identifier].disappearing = nextPacket.items[i].disappearing;
-						if(frameTick)
-						{
-							items[identifier].frameTick();
-						}
-						items[identifier].updated = true;
-					}
-					else
-					{
-						console.log('Adding item with identifier '+nextPacket.items[i].identifier+' here');
-						var it = new item(nextPacket.items[i].identifier,nextPacket.items[i].x,nextPacket.items[i].y);
-						it.loadSprites(nextPacket.items[i].character);
-						it.setCurrentSprite(nextPacket.items[i].sprite);
-						it.height = nextPacket.items[i].height;
-						it.intrashcan = nextPacket.items[i].intrashcan;
-						it.angle = nextPacket.items[i].angle;
-						it.disappearing = nextPacket.items[i].disappearing;
-						items[identifier] = it;
-					}
-				}
-			}
-			
-		}
-	}
-	
 	for(var i in nextPacket.floorHitpoints)
 	{
 		// console.log(nextPacket.floorHitpoints);
@@ -955,7 +671,7 @@ function drawGame(timestamp) {
 		}
 		floors[i].draw();
 	}
-	
+
 	for(var playerUsername in players)
 	{
 		if(!players[playerUsername].dead && players[playerUsername].intrashcan)
@@ -1045,15 +761,14 @@ function drawGame(timestamp) {
 	}
 	
 	
-	for(var i in nextPacket.sounds)
+	if(window.trashBattleSoundEventConsumer)
 	{
-		playSound(nextPacket.sounds[i]);
-		nextPacket.sounds.splice(0,1);
+		window.trashBattleSoundEventConsumer.consume(nextPacket.presentationEvents);
 	}
 	
-	if(game.showingGoal)
+	if(nextPacket.goal.visible)
 	{
-		drawGoal();
+		drawGoal(nextPacket.goal);
 	}
 	
 	
@@ -1061,7 +776,7 @@ function drawGame(timestamp) {
 	ctx.font="15px " + font;
 	ctx.fillText(gameWidth + "x" + gameHeight,20,20);
 	
-	drawInterpolError(noInterPolate, noInterPolateReason);
+	drawInterpolError(false, '');
 	
 	displayFPS(timestamp);
 }
@@ -1094,10 +809,10 @@ function drawTextCentered(drawText,x,y)
 	ctx.fillText(drawText, x - Math.round(textWidth/2), y);
 }
 
-function drawGoal()
+function drawGoal(goal)
 {
-	var coins = game.showingGoal['coins'];
-	var itemSettings = game.showingGoal['itemSettings'];
+	var coins = goal['coins'];
+	var itemSettings = goal['itemSettings'];
 	
 	var drawText = "Be the first to collect " + coins + " coins!";
 	
@@ -1162,7 +877,7 @@ function drawCorner(Number,username,character,lives,coins)
 
 function imageIsValid(img) {
     // During the onload event, IE correctly identifies any images that
-    // weren’t downloaded as not complete. Others should too. Gecko-based
+    // werenÂ’t downloaded as not complete. Others should too. Gecko-based
     // browsers act like NS4 in that they report this incorrectly.
     if (!img.complete) {
         return false;
@@ -1176,7 +891,7 @@ function imageIsValid(img) {
         return false;
     }
 
-    // No other way of checking: assume it’s ok.
+    // No other way of checking: assume itÂ’s ok.
     return true;
 }
 
@@ -1241,19 +956,9 @@ function drawSlot(Number,usedBoxColor,usedLineColor)
 	}
 	else if(!userjoined)
 	{
-		var firstFreeSlot = game.getPlayers().length + 1;
-		if(Number == firstFreeSlot)
-		{
-			ctx.fillStyle = "#000000";
-			ctx.font= newDimension(60) + "px " + font;
-			drawTextCentered("CLICK TO JOIN",newDimension(initGameWidth/4*Number + (4 - game.getMaxPlayers()) * initGameWidth/8 - initGameWidth/8),newDimension(initGameHeight/2 - 50), newDimension(initGameWidth/8/2*3 - 20));
-			drawTextCentered("(OR PRESS UP)",newDimension(initGameWidth/4*Number + (4 - game.getMaxPlayers()) * initGameWidth/8 - initGameWidth/8),newDimension(initGameHeight/2 + 50), newDimension(initGameWidth/8/2*3 - 20));
-		
-			
-			
-			lobbyClickBox = [newDimension(initGameWidth/4*Number + (4 - game.getMaxPlayers()) * initGameWidth/8 - initGameWidth/8 - initGameWidth/16/2*3),newDimension(initGameHeight/2 - initGameHeight/4),newDimension(initGameWidth/8/2*3),newDimension(initGameHeight/2)];
-			lobbyClickAction = joinGame;
-		}
+		ctx.fillStyle = "#000000";
+		ctx.font= newDimension(60) + "px " + font;
+		drawTextCentered("CLICK TO JOIN",newDimension(initGameWidth/4*Number + (4 - game.getMaxPlayers()) * initGameWidth/8 - initGameWidth/8),newDimension(initGameHeight/2 - 50), newDimension(initGameWidth/8/2*3 - 20));
 	}
 	
 }
@@ -1286,7 +991,7 @@ function drawLobby(timestamp)
 	// Draw looping bgImage
 	drawLoopingBackground(ctx,loadImage('backgrounds/lobby.png'),startTime,timestamp);
 	
-	userjoined = false;
+	userjoined = game.isParticipant(uname);
 	
 	ctx.fillStyle = "#FFFFFF";
 	ctx.fillRect(newDimension(initGameWidth/4 + (4 - game.getMaxPlayers()) * initGameWidth/8 - initGameWidth/8 - initGameWidth/16/2*3),newDimension(initGameHeight/2 - initGameHeight/4),newDimension(initGameWidth/8/2*3),newDimension(initGameHeight/2));
@@ -1303,14 +1008,14 @@ function drawLobby(timestamp)
 	
 	drawSlot(4,"green","lime");
 	
-	if(game.getPlayers().length < 2)
+	if(game.getAmountOfPlayers() < 2)
 	{
 		ctx.fillStyle = "#000000";
 		ctx.font= newDimension(100) + "px " + font;
 		ctx.fillText("Waiting for more players to join...",newDimension(initGameWidth/2 - 750),newDimension(initGameHeight/6*5 + 100));
 	
 	}
-	if(game.getPlayers().length >= 2 && !game.getStarting() && userjoined)
+	if(game.getAmountOfPlayers() >= 2 && !game.getStarting() && userjoined)
 	{
 		ctx.fillStyle = "#FFFFFF";
 		ctx.fillRect(newDimension(initGameWidth/2 - 300),newDimension(initGameHeight/6*5),newDimension(600),newDimension(200));
@@ -1321,7 +1026,7 @@ function drawLobby(timestamp)
 		ctx.font= newDimension(100) + "px " + font;
 		drawTextCentered("Start game",newDimension(initGameWidth/2),newDimension(initGameHeight/6*5 + 120));
 	}
-	if(game.getPlayers().length >= 2 && game.getStarting())
+	if(game.getAmountOfPlayers() >= 2 && game.getStarting())
 	{
 		var startsIn = game.getStarting();
 		ctx.fillStyle = "#000000";
@@ -1426,6 +1131,12 @@ function drawScore(timestamp)
 		drawTextCentered("There are not enough players left to continue playing.",newDimension(initGameWidth/2),newDimension(initGameHeight/6*5 + 100));
 		drawTextCentered("Thank you for playing!",newDimension(initGameWidth/2),newDimension(initGameHeight/6*5 + 240));
 	
+	}
+	if(game.scoreState > 8 && game.isParticipant(uname))
+	{
+		ctx.fillStyle = "#000000";
+		ctx.font= newDimension(70) + "px " + font;
+		drawTextCentered("CLICK OR PRESS ENTER WHEN READY",newDimension(initGameWidth/2),newDimension(initGameHeight - 80));
 	}
 	
 	
@@ -1775,7 +1486,7 @@ function drawLoading()
 	
 	ctx.fillStyle = "#FFFFFF";
 	ctx.font="30px " + font;
-	ctx.fillText("WAITING FOR SERVER",Math.round(gameWidth/2) - 100,Math.round(gameHeight/2));
+	ctx.fillText("LOADING GAME",Math.round(gameWidth/2) - 100,Math.round(gameHeight/2));
 }
 
 var lastState;
@@ -1790,6 +1501,28 @@ var drawLevelCanvasHeight;
 
 function draw(timestamp)
 {
+	var mirrorFrame = null;
+	if(typeof window.trashBattleMirrorRenderSource == "function")
+	{
+		mirrorFrame = window.trashBattleMirrorRenderSource();
+		if(mirrorFrame)
+		{
+			game.state = mirrorFrame.presentationPhase;
+			game.round = mirrorFrame.round;
+			game.gameStarting = mirrorFrame.gameStarting;
+			game.gameStarts = mirrorFrame.gameStarts;
+			game.getready = mirrorFrame.getready;
+			game.level = mirrorFrame.level;
+			game.players = mirrorFrame.players;
+			game.selectablePlayers = mirrorFrame.selectablePlayers;
+			game.scoreState = mirrorFrame.scoreState;
+			game.won = mirrorFrame.won;
+			game.gameEnd = mirrorFrame.gameEnd;
+			game.maxScore = mirrorFrame.maxScore;
+			uname = mirrorFrame.localParticipantName;
+		}
+	}
+
 	// Standard dimensions game is 2048 x 2048
 	var savedGameWidth = gameWidth;
 	var savedGameHeight = gameHeight;
@@ -1877,7 +1610,7 @@ function draw(timestamp)
 			tempCanvas.width = drawLevelCanvasWidth;
 			tempCanvas.height = drawLevelCanvasHeight;
 		}
-		drawGame(timestamp);
+		drawGame(timestamp, mirrorFrame);
 	}
 	
 	if(lastState == 'game' && game.state != 'game')
@@ -2065,8 +1798,6 @@ trashcan.prototype.loadSprites = function(url)
 	//this.spriteCount['hit_left'] = 4;
 	this.sprites['hit_right'] = loadImage("sprites/" + url + "/hit_right.png");
 	//this.spriteCount['hit_right'] = 4;
-	this.sprites['open_up'] = loadImage("sprites/" + url + "/open_up.png");
-	this.spriteCount['open_up'] = 4;
 	this.sprites['stars'] = loadImage("sprites/" + url + "/trashcan_stars.png");
 	this.spriteCount['stars'] = 5;
 	//this.spriteLoop['stars'] = false;
@@ -2749,44 +2480,20 @@ var menuWidth = 0;
 var menuHeight = 0;
 var screenactive = 'menu'; // 'menu' or 'game' or 'overview'
 
-var responseReceived = function()
+window.trashBattleCompleteStartup = function()
 {
-	setupMeeting();
-
 	if(mobile)
 	{
 		initFastButtons();
-		ticktime = 100;
 	}
-	var messagebarcontainerContent = "";
-	if(loggedIn)
-	{
-		messagebarcontainerContent += "<div id='messagebar' style='display: block;'>";
-		messagebarcontainerContent += "<input id='message' type='text' placeholder='Type your message' maxlength='200' onkeyup='if (event.keyCode == 13) document.getElementById(\"sendbutton\").click();'>";
-		messagebarcontainerContent += "<input id='sendbutton' onclick='send();' type='button' value='&gt;'>";
-		messagebarcontainerContent += "</div>";
-		messagebarcontainerContent += "<div id='nochatmessage' style='display: none;'>";
-		messagebarcontainerContent += "You can't send messages right now";
-		messagebarcontainerContent += "</div>";
-	}
-	else
-	{
-		messagebarcontainerContent += "<div id='nochatmessage' style='display: block;'>";
-		messagebarcontainerContent += "Guests can't send messages. <a href='../../login.php'>Log in</a>";
-		messagebarcontainerContent += "</div>";
-	}
-	document.getElementById('messagebarcontainer').innerHTML = messagebarcontainerContent;
-	document.getElementById('messages').innerHTML = '';
-	connect();
 	connected = true;
 	updateLoaded();
 }
 
-window.onload = function()
+window.onload = async function()
 {
+	await window.trashBattleSpriteAtlasReady;
 	loadResources();
-	enterGame(gameid,responseReceived);
-	// Load game settings
 	sidebar = document.getElementById('sidebar');
 	sidebarcontainer = document.getElementById('sidebarcontainer');
 	c = document.getElementById("game");
@@ -2801,6 +2508,7 @@ window.onload = function()
 	} else {
 		document.getElementById('soundimage').src = 'images/soundoff.png';
 	}
+	window.trashBattleStartupGate.markPageInitialized();
 }
 
 
@@ -2956,9 +2664,8 @@ function handleKey(keyFunction,releasing)
 		{
 			leaveGame();
 		}
-		if(keyFunction == 'enter' && userjoined && game.getPlayers().length >= 2 && !game.getStarting())
+		if(keyFunction == 'enter' && userjoined && game.getAmountOfPlayers() >= 2 && !game.getStarting())
 		{
-			game.start();
 		}
 	}
 	if(game.state == "playerselection" && game.isParticipant(uname))
@@ -3021,15 +2728,16 @@ function handleKey(keyFunction,releasing)
 		}
 		if(keyFunction == 'enter' && !characterTaken && !characterChosen)
 		{
-			game.selectCharacter(x,y);
+			var choice = (y - 1) * cols + (x - 1);
+			if(typeof window.trashBattleSetLocalCharacterChoice == 'function') {
+				window.trashBattleSetLocalCharacterChoice(choice);
+			}
 		}
 		if(keyFunction == 'enter' && characterChosen)
 		{
-			game.unselectCharacter(x,y);
 		}
 		if(sendRequest)
 		{
-			game.hoverCharacter(x,y);
 		}
 	}
 	if(game.state == 'game' && game.isParticipant(uname))
@@ -3067,26 +2775,29 @@ function handleKey(keyFunction,releasing)
 
 var lobbyClickBox = [];
 var lobbyClickAction = function(){};
-function mouseHover(e)
+function lobbySlotAt(x,y)
 {
-	x=e.clientX;
-    y=e.clientY;
-	var rect = c.getBoundingClientRect();
-	x = Math.round(x - rect.left);
+	for(var Number = 1; Number <= game.getMaxPlayers(); Number++)
+	{
+		var box = [
+			newDimension(initGameWidth/4*Number + (4 - game.getMaxPlayers()) * initGameWidth/8 - initGameWidth/8 - initGameWidth/16/2*3),
+			newDimension(initGameHeight/2 - initGameHeight/4),
+			newDimension(initGameWidth/8/2*3),
+			newDimension(initGameHeight/2)
+		];
+		if(inBox(x,y,box[0],box[1],box[2],box[3])) { return Number - 1; }
+	}
+	return null;
+}
+function canvasPointerMove(x,y)
+{
 	if(game.state == 'lobby')
 	{
-		var isPointer = false;
-		if(inBox(x,y,lobbyClickBox[0],lobbyClickBox[1],lobbyClickBox[2],lobbyClickBox[3]))
-		{
-			isPointer = true;
-		}
-		else if(game.getPlayers().length >= 2 && !game.getStarting() && userjoined)
-		{
-			if(inBox(x,y,newDimension(2730/2 - 300),newDimension(2048/6*5),newDimension(600),newDimension(200)))
-			{
-				isPointer = true;
-			}
-		}
+		var hoveredSlot = lobbySlotAt(x,y);
+		var hoveredPlayer = hoveredSlot === null ? null : game.getPlayer(hoveredSlot + 1);
+		var isPointer = hoveredSlot !== null
+			&& ((!hoveredPlayer && !game.isParticipant(uname))
+				|| (hoveredPlayer && hoveredPlayer.username == uname));
 		
 		if(isPointer)
 		{
@@ -3147,7 +2858,6 @@ function mouseHover(e)
 				}
 				if(!alreadyHovering && !userSelectedAlready)
 				{
-					game.hoverCharacter(selectable.x,selectable.y);
 				}
 				if((!selectable.selectedUser && !userSelectedAlready) || (selectable.selectedUser && selectable.selectedUser[0] == uname))
 				{
@@ -3174,23 +2884,28 @@ function mouseHover(e)
 	}
 }
 
-function mouseClick(e)
+function canvasPointerActivate(x,y)
 {
-	x=e.clientX;
-    y=e.clientY;
-	var rect = c.getBoundingClientRect();
-	x = Math.round(x - rect.left);
 	if(game.state == 'lobby')
 	{	
-		if(inBox(x,y,lobbyClickBox[0],lobbyClickBox[1],lobbyClickBox[2],lobbyClickBox[3]))
-		{
-			lobbyClickAction();
+		var selectedSlot = lobbySlotAt(x,y);
+		var selectedPlayer = selectedSlot === null ? null : game.getPlayer(selectedSlot + 1);
+		var ownsSelectedSlot = selectedSlot !== null
+			&& (selectedSlot === localClaimedSlot
+				|| (selectedPlayer && selectedPlayer.username == uname));
+		if(ownsSelectedSlot) {
+			leaveGame();
 		}
-		if(game.getPlayers().length >= 2 && !game.getStarting() && userjoined)
+		else if(selectedSlot !== null && !selectedPlayer) {
+			claimGameSlot(selectedSlot);
+		}
+		if(game.getAmountOfPlayers() >= 2 && !game.getStarting() && userjoined)
 		{
 			if(inBox(x,y,newDimension(2730/2 - 300),newDimension(2048/6*5),newDimension(600),newDimension(200)))
 			{
-				game.start();
+				if(typeof window.trashBattleRequestLocalStart == 'function') {
+					window.trashBattleRequestLocalStart();
+				}
 			}
 		}
 	}
@@ -3227,12 +2942,13 @@ function mouseClick(e)
 				if(selectable.selectedUser && selectable.selectedUser[0] == uname)
 				{
 					// Unselect this character
-					game.unselectCharacter();
 				}
 				else if(participating)
 				{
 					// Select this character
-					game.selectCharacter(selectable.x,selectable.y);
+					if(typeof window.trashBattleSetLocalCharacterChoice == 'function') {
+						window.trashBattleSetLocalCharacterChoice(Number(i));
+					}
 				}
 				isPointer = true;
 			}
@@ -3354,7 +3070,6 @@ function itemtoggle(itemType, doForce, value)
 	if(!doForce)
 	{
 		// Update this setting with the server
-		game.changeSettings();
 	}
 }
 
@@ -3380,7 +3095,6 @@ function passwordtoggle(doForce,value)
 	if(!doForce)
 	{
 		// Update password in the database
-		game.changeSettings();
 	}
 }
 
@@ -3502,44 +3216,6 @@ function attemptStart()
 }
 
 </script>
-<script>
-var meeting = null;
-function setupMeeting() {
-	if (!uname) {
-		return;
-	}
-	
-	return;
-	
-	var el = document.createElement('div');
-	el.id = "video";
-	el.style.position = "absolute";
-	el.style.top = "0px";
-	el.style.right = "0px";
-	document.body.appendChild(el);
-
-	meeting = new Meeting();
-	
-	if (!meeting.check('game')) {
-		meeting.setup('game');
-	}
-
-	// on getting local or remote streams
-	meeting.onaddstream = function(e) {
-		var video = e.video;
-		video.style.width = "100px";
-		video.style.height = "100px";
-		document.getElementById("video").appendChild(e.video);
-	};
-
-	meeting.onuserleft = function(userid) {
-		var video = document.getElementById(userid);
-		if(video) {
-			video.parentNode.removeChild(video);
-		}
-	};
-}
-</script>
 </head>
 <body style='height: 100%;'>
 <div id='loadingScreen' onClick='attemptStart();'>
@@ -3565,7 +3241,7 @@ function setupMeeting() {
 <td id='controllsLeft' style='display: none; color: white;' valign="bottom">Free space
 </td>
 <td id='gametd' style='height: 100%;' valign='top'>
-<canvas id='game' onmousemove="mouseHover(event);" onmouseup="mouseClick(event);" width="0" height="0"></canvas>
+<canvas id='game' width="0" height="0"></canvas>
 
 <div id='onScreenButtons' class='onscreencontrolls' style='display: none; left: 0px;'>
 <input type='button' class='onScreenButton' value='' id='onScreenButtonLeft' style='width: 50%;'><input style='width: 50%;' type='button' class='onScreenButton' value='' id='onScreenButtonRight'>
@@ -3576,66 +3252,9 @@ function setupMeeting() {
 <td id='controllsRight' style='display: none; color: white;' valign="bottom">
 Free space</td>
 <td valign='top' id='sidebarcontainer' style='display: table-cell;'>
-<div style='text-align: right; padding: 5px; padding-top: 0px; max-height: 30px; overflow: hidden; position: relative;'><button onclick='toggleSound();' id='soundbutton'><img src='images/soundon.png' id='soundimage'></button><input id='leavegamebutton' type='button' value='Leave game' onclick='if(window.confirm("Are you sure you want to exit?")){window.location = "./index.html";}'></div>
+<div style='text-align: right; padding: 5px; padding-top: 0px; max-height: 30px; overflow: hidden; position: relative;'><button onclick='toggleSound();' id='soundbutton'><img src='images/soundon.png' id='soundimage'></button><input id='leavegamebutton' type='button' value='Leave game' onclick='if(window.confirm("Are you sure you want to exit?")){window.location = "./index.html";}'><button id='share-room-button' type='button' title='Copy room link'>Share room</button></div>
 <div id='sidebar'>
-	<div style='margin: 5px; background-color: white;'>
-		<div class='chatSwitchbar'>
-			<div style='display: table-cell;' class='switchDivSelected' id='switchToChat' onclick='switchToChat();'>Chat</div>
-			<div style='display: table-cell;' class='switchDiv' id='switchToPeople' onclick='switchToPeople();'>Online users <span id='onlineUsersTotal'></span></div>
-		</div>
-		<div id='chatcontainer' style='display: block;'>
-			<div id='messages'>
-				<div class='chatmessage'>
-				Loading messages...
-				</div>
-			</div>
-			<div>
-				<div id='messagebarcontainer'>
-					Loading...
-				</div>
-			</div>
-		</div>
-		<div id='peoplecontainer' style='display: none;'>
-			<div id='people'>
-				<div class='user'>
-				Loading people...
-				</div>
-			</div>
-		</div>
-	</div>
-	
-	
-	<div class='settings'>
-		<div style='font-weight: bold; text-align: center;'>Game settings</div>
-		<table>
-		<tr><td>Game host</td><td><span id='CGHost'></span></td></tr>
-		<tr><td>Game Chat</td><td><select id='CGChat' onchange='game.changeSettings();' DISABLED><option value='1'>On</option><option value='0'>Off</option></select></td></tr>
-		<tr><td>Max Players</td><td><select id='CGMaxPlayers' onchange='game.changeSettings();' DISABLED><option value='2'>2</option><option value='3'>3</option><option value='4' SELECTED>4</option></select></td></tr>
-		<tr><td>Guest players</td><td><select id='CGGuests' onchange='game.changeSettings();' DISABLED><option value='1'>Allowed</option><option value='0'>Not allowed</option></select></td></tr>
-		<tr><td>Coins to win</td><td><select id='CGMaxCoins' onchange='game.changeSettings();' DISABLED><option value='5'>5</option><option value='10'>10</option><option value='15'>15</option></select></td></tr>
-		<tr><td>Lives</td><td><select id='CGLives' onchange='game.changeSettings();' DISABLED><option value='1'>1</option><option value='2'>2</option><option value='3' SELECTED>3</option><option value='5'>5</option></select></td></tr>
-		<tr><td>Wins</td><td><select id='CGMaxWins' onchange='game.changeSettings();' DISABLED><option value='1'>1</option><option value='2'>2</option><option value='3' SELECTED>3</option><option value='5'>5</option><option value='10'>10</option></select></td></tr>
-		<tr><td>Trashcan items</td><td>
-		<div class='itemcontainer' id='item_coin' onclick='itemtoggle("coin");'>
-		<img class='item_overlay' id='item_coin_overlay' style='display: none;' src='./images/cross.png'><img class='item_image' id='item_coin_display' src='./sprites/coin/normal.png'>
-		</div>
-		<div class='itemcontainer' id='item_bowlingball' onclick='itemtoggle("bowlingball");'>
-		<img class='item_overlay' id='item_bowlingball_overlay' style='display: none;' src='./images/cross.png'><img class='item_image' id='item_bowlingball_display' src='./sprites/bowlingball/normal.png'>
-		</div>
-		<div class='itemcontainer' id='item_star' onclick='itemtoggle("star");'>
-		<img class='item_overlay' id='item_star_overlay' style='display: none;' src='./images/cross.png'><img class='item_image' id='item_star_display' src='./sprites/star/normal.png'>
-		</div>
-		<div class='itemcontainer' id='item_heart' onclick='itemtoggle("heart");'>
-		<img class='item_overlay' id='item_heart_overlay' style='display: none;' src='./images/cross.png'><img class='item_image' id='item_heart_display' src='./sprites/heart/normal.png'>
-		</div>
-		<div class='itemcontainer' id='item_tnt' onclick='itemtoggle("tnt");'>
-		<img class='item_overlay' id='item_tnt_overlay' style='display: none;' src='./images/cross.png'><img class='item_image' id='item_tnt_display' src='./sprites/tnt/normal.png'>
-		</div>
-		</td></tr>
-		<tr><td>Difficulty</td><td><select id='CGDifficulty' onchange='game.changeSettings();' DISABLED><option value='easy'>Easy</option><option value='medium'>Medium</option><option value='hard'>Hard</option></select></td></tr>
-		<tr><td>Password needed:</td><td><select id='CGPasswordProtected' onChange='passwordtoggle();' DISABLED><option value='0'>No</option><option value='1'>Yes</option></select> <div id='passwordshower' style='display: none;'>Password: <input id='CGPassword' maxlength='20' type='password' onClick='this.value = "";' onKeyUp='game.changeSettings();' onChange='game.changeSettings();'></div></td></tr>
-		</table>
-	</div>
+	<div id='local-multiplayer-status'>Local peer-to-peer room</div>
 </div>
 <div id='extraOnscreenButtons' style='display: none;'>
 <input type='button' id='onScreenButtonHold' class='onScreenButton' value=''><br><input type='button' id='onScreenButtonUp' class='onScreenButton' value=''>
