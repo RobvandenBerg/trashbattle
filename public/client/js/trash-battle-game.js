@@ -488,14 +488,13 @@ function updateCharacterSelection(ctx, world) {
     return false;
   }
 
-  const selected = new Set();
   const participantIds = slots.map((slot) => world.slotClaims[slot]).sort();
+  const selected = new Set(participantIds
+    .map((id) => world.players[id].selectedCharacter)
+    .filter(Number.isInteger));
   for (const participantId of participantIds) {
     const player = world.players[participantId];
-    if (Number.isInteger(player.selectedCharacter)) {
-      selected.add(player.selectedCharacter);
-      continue;
-    }
+    if (Number.isInteger(player.selectedCharacter)) continue;
     const choice = queryGameplay(ctx, player, 'characterChoice');
     if (!Number.isInteger(choice) || selected.has(choice)) {
       continue;

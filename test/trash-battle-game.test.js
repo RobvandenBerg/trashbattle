@@ -586,25 +586,29 @@ test('claimed players select distinct characters before the canonical round star
 	assert.equal(state.phase, 'playerselection');
 	assert.equal(state.round, 0);
 
-	inputs['peer:alpha'].characterChoice = 2;
 	inputs['peer:beta'].characterChoice = 2;
 	game.step(Object.freeze({ state, tick: 102, dt: 50, discoverParticipants, query }));
-	assert.equal(state.phase, 'playerselection', 'contested character does not start');
-	assert.equal(state.players['peer:alpha'].character, 'trashmangreen');
-	assert.equal(state.players['peer:beta'].selectedCharacter, null);
+	assert.equal(state.players['peer:beta'].character, 'trashmangreen');
+	assert.equal(state.players['peer:alpha'].selectedCharacter, null);
 
-	inputs['peer:beta'].characterChoice = 1;
+	inputs['peer:alpha'].characterChoice = 2;
 	game.step(Object.freeze({ state, tick: 103, dt: 50, discoverParticipants, query }));
+	assert.equal(state.phase, 'playerselection', 'late contention does not start');
+	assert.equal(state.players['peer:beta'].selectedCharacter, 2);
+	assert.equal(state.players['peer:alpha'].selectedCharacter, null);
+
+	inputs['peer:alpha'].characterChoice = 0;
+	game.step(Object.freeze({ state, tick: 104, dt: 50, discoverParticipants, query }));
 	assert.equal(state.phase, 'playerselection');
 	assert.equal(state.selectionPostTicks, 39);
-	for (let tick = 104; tick <= 142; tick += 1) {
+	for (let tick = 105; tick <= 143; tick += 1) {
 		game.step(Object.freeze({ state, tick, dt: 50, discoverParticipants, query }));
 	}
 	assert.equal(state.phase, 'game');
 	assert.equal(state.round, 1);
 	assert.deepEqual(state.roundStart.startedSlots, [0, 1]);
-	assert.equal(state.players['peer:alpha'].character, 'trashmangreen');
-	assert.equal(state.players['peer:beta'].character, 'trashmanblue');
+	assert.equal(state.players['peer:alpha'].character, 'trashmanred');
+	assert.equal(state.players['peer:beta'].character, 'trashmangreen');
 });
 
 test('slot contention is stable across arrival order with spectator fallback', async () => {
