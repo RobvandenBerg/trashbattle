@@ -1,0 +1,355 @@
+/**
+ * worker-entry.mjs
+ *
+ * Webspace content-Worker entry for the Trash Battle port. Mirrors the Breakout
+ * precedent (`breakout.js`): it builds an OffscreenCanvas-backed CanvasTexture
+ * screen, wires the SHARED Trash Battle renderer + input hit-testing to it
+ * through a worker RenderHost, drives an Easy Multiplayer session over the
+ * Webspace `WorkerBridgeTransport`, and exposes the Webspace lifecycle globals
+ * (Start / animate / ReceiveInteraction / GetSceneDataToSend / ReceiveSceneData
+ * / Teardown).
+ *
+ * The renderer and the sim are REUSED, never reimplemented:
+ *   - drawing / hit-testing: trash-battle-render.mjs + trash-battle-input.mjs
+ *   - deterministic sim: trash-battle-game.js (inlined by the Plaza build as a
+ *     data: URL define, else fetched from the package resources).
+ */
+
+import * as THREE from 'three';
+
+import { renderFrame } from '../trash-battle-render.mjs';
+import { pointerActivate, pointerMove, handleKey } from '../trash-battle-input.mjs';
+import { createWorkerImageCache } from './worker-image-cache.mjs';
+import { createWorkerInputController } from './worker-input-controller.mjs';
+import { createWorkerRenderHost } from './worker-render-host.mjs';
+import { createTrashBattleEmRuntime, EASY_MULTIPLAYER_V04_ENTRY } from './trash-battle-em.mjs';
+
+export const TRASH_BATTLE_PACKAGE_ID = 'com.3dsplaza.trash-battle';
+export const TRASH_BATTLE_PACKAGE_VERSION = '0.1.0';
+export { EASY_MULTIPLAYER_V04_ENTRY };
+
+const BRIDGE_NAMESPACE = 'content:trash-battle-em';
+const WORKER_BRIDGE_TRANSPORT_URL = 'https://client.webspacebrowser.com/js/Networking/WorkerBridgeTransport.js';
+const SCREEN_INTERACTION_ID = 'Trash Battle Screen';
+
+// Game area aspect is 2730:2048 (~4:3). The draw surface carries that aspect.
+const SCREEN_WIDTH = 1024;
+const SCREEN_HEIGHT = 768;
+const DEFAULT_RESOURCE_BASE_URL = 'https://3dsplaza.com/webspace/packages/games/trash-battle/resources/';
+
+/**
+ * Scene-data bridge. COPIED from breakout.js createBreakoutSceneDataBridge with
+ * the namespace changed to `content:trash-battle-em`; the transport batching /
+ * presence protocol is identical.
+ */
+export function createTrashBattleSceneDataBridge(scope) {
+	let connected = false;
+	let destroyed = false;
+	let lastPresenceSent = 0;
+	let outbox = [];
+	const listeners = new Set();
+	const knownPeers = new Set();
+	const localId = () => String(scope.myId || 'trash-battle-local-worker');
+	const emit = (message) => {
+		for (const listener of listeners) listener({ data: structuredClone(message) });
+	};
+	const queue = (message) => {
+		if (destroyed) return;
+		if (message.type === 'webspace-worker-bridge:connect') connected = true;
+		else {
+			if (message.type === 'webspace-worker-bridge:disconnect') connected = false;
+			outbox.push(structuredClone(message));
+		}
+	};
+	const addEventListener = (type, listener) => {
+		if (destroyed) return () => {};
+		if (type !== 'message') throw new Error('Trash Battle bridge only supports message listeners');
+		listeners.add(listener);
+		return () => listeners.delete(listener);
+	};
+	const receive = (from, dataArray) => {
+		if (destroyed) return;
+		for (const batch of dataArray || []) {
+			if (batch?.type !== 'webspace-worker-bridge-batch' || batch.namespace !== BRIDGE_NAMESPACE) continue;
+			for (const message of batch.messages || []) {
+				if (!message || message.namespace !== BRIDGE_NAMESPACE) continue;
+				const peerId = String(message.localId || message.from || from);
+				if (!peerId || peerId === localId()) continue;
+				if (message.type === 'webspace-worker-bridge:connect') {
+					if (!knownPeers.has(peerId)) {
+						knownPeers.add(peerId);
+						emit({ type: 'webspace-worker-bridge:peer-joined', namespace: BRIDGE_NAMESPACE, peerId });
+					}
+				} else if (message.type === 'webspace-worker-bridge:disconnect') {
+					if (knownPeers.delete(peerId)) emit({ type: 'webspace-worker-bridge:peer-left', namespace: BRIDGE_NAMESPACE, peerId });
+				} else if (message.type === 'webspace-worker-bridge:broadcast') {
+					emit({ type: 'webspace-worker-bridge:message', namespace: BRIDGE_NAMESPACE, from: peerId, payload: message.payload });
+				} else if (message.type === 'webspace-worker-bridge:send' && String(message.to) === localId()) {
+					emit({ type: 'webspace-worker-bridge:message', namespace: BRIDGE_NAMESPACE, from: peerId, payload: message.payload });
+				} else if (message.type === 'webspace-worker-bridge:clock' && String(message.to) === localId()) {
+					emit({ type: 'webspace-worker-bridge:clock', namespace: BRIDGE_NAMESPACE, from: peerId, payload: message.payload });
+				}
+			}
+		}
+	};
+	const send = () => {
+		if (destroyed) return null;
+		const now = typeof scope.__trashBattleBridgeNow === 'function' ? scope.__trashBattleBridgeNow() : Date.now();
+		const messages = [];
+		if (connected && now - lastPresenceSent > 500) {
+			lastPresenceSent = now;
+			messages.push({ type: 'webspace-worker-bridge:connect', namespace: BRIDGE_NAMESPACE, localId: localId() });
+		}
+		messages.push(...outbox);
+		outbox = [];
+		return messages.length ? { type: 'webspace-worker-bridge-batch', namespace: BRIDGE_NAMESPACE, messages } : null;
+	};
+	const destroy = () => {
+		destroyed = true;
+		connected = false;
+		outbox = [];
+		listeners.clear();
+		knownPeers.clear();
+	};
+	const diagnostics = () => Object.freeze({ destroyed, connected, listenerCount: listeners.size, peerCount: knownPeers.size, outboxCount: outbox.length });
+	return { localId, queue, addEventListener, receive, send, destroy, diagnostics };
+}
+
+function createCanvasScreen(scope) {
+	const canvas = scope.window?.createCanvas?.() || new OffscreenCanvas(SCREEN_WIDTH, SCREEN_HEIGHT);
+	canvas.width = SCREEN_WIDTH;
+	canvas.height = SCREEN_HEIGHT;
+	const ctx = canvas.getContext('2d');
+	const texture = new THREE.CanvasTexture(canvas);
+	texture.colorSpace = THREE.SRGBColorSpace;
+	texture.needsUpdate = true;
+	const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+	material.userData = { webspaceCanvasTextureColorSpace: 'srgb' };
+	const worldWidth = 5.0;
+	const worldHeight = worldWidth * SCREEN_HEIGHT / SCREEN_WIDTH;
+	const mesh = new THREE.Mesh(new THREE.PlaneGeometry(worldWidth, worldHeight), material);
+	mesh.name = 'trash-battle-screen';
+	mesh.position.set(0, 2.3, -6);
+	mesh.userData = {
+		webspaceInteractive: true,
+		webspacePointerCapture: true,
+		webspaceKeyboardInput: true,
+		webspaceCanvasTextureColorSpace: 'srgb',
+		interactionId: SCREEN_INTERACTION_ID,
+	};
+	const frame = new THREE.Mesh(
+		new THREE.BoxGeometry(worldWidth + 0.3, worldHeight + 0.3, 0.18),
+		new THREE.MeshStandardMaterial({ color: 0x20242b, metalness: 0.35, roughness: 0.42 }),
+	);
+	frame.name = 'trash-battle-screen-frame';
+	frame.position.set(0, 2.3, -6.12);
+	return { canvas, ctx, texture, material, mesh, frame };
+}
+
+function createScreens({ scope, configuration }) {
+	const scene = configuration.parent?.add ? configuration.parent : new THREE.Scene();
+	scope.scene = scene;
+	if (!scope.camera) {
+		const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 100);
+		camera.position.set(0, 2.3, 8.5);
+		camera.lookAt(0, 2.3, -6);
+		scope.camera = camera;
+	}
+	if (configuration.reviewWorld === true) {
+		scene.background = new THREE.Color(0x0d1b2a);
+		scene.add(new THREE.HemisphereLight(0xd7f8ff, 0x08101f, 2.4));
+		const light = new THREE.DirectionalLight(0xffffff, 3.2);
+		light.position.set(-3, 7, 6);
+		scene.add(light);
+	}
+	const screen = createCanvasScreen(scope);
+	scene.add(screen.frame, screen.mesh);
+	return { scene, screen };
+}
+
+export function bootTrashBattleObject({ scope = globalThis, configuration = scope.TRASH_BATTLE_CONFIGURATION || {} } = {}) {
+	// handleKey's game-state branch references a bare `window`; ensure it resolves
+	// to an object in the worker so the (falsy) trashBattleLocalInputController
+	// guard cannot throw a ReferenceError. Gameplay input is driven directly
+	// through the worker input controller below.
+	if (typeof globalThis.window === 'undefined') {
+		globalThis.window = scope.window || scope;
+	}
+
+	const display = createScreens({ scope, configuration });
+	const resourceBaseUrl = configuration.resourceBaseUrl || DEFAULT_RESOURCE_BASE_URL;
+	const imageCache = createWorkerImageCache({ baseUrl: resourceBaseUrl });
+	const inputController = createWorkerInputController();
+	const bridge = createTrashBattleSceneDataBridge(scope);
+
+	let runtime = null;
+	let destroyed = false;
+	let frameInFlight = null;
+
+	// A stable proxy so the RenderHost (and the loading-screen frame) exist from
+	// boot; it forwards to the real EM runtime once connected, and stays inert
+	// (null mirror -> loading screen, no-op intents) until then.
+	const runtimeProxy = Object.freeze({
+		getMirrorFrame: () => (runtime ? runtime.getMirrorFrame() : null),
+		localId: () => (runtime ? runtime.localId() : null),
+		setClaimSlot: (slot) => runtime?.setClaimSlot(slot),
+		setCharacter: (choice) => runtime?.setCharacter(choice),
+		requestStart: () => runtime?.requestStart(),
+		requestRematch: () => runtime?.requestRematch(),
+		status: () => (runtime ? runtime.status() : null),
+		pump: () => (runtime ? runtime.pump() : Promise.resolve(null)),
+	});
+
+	const host = createWorkerRenderHost({
+		ctx: display.screen.ctx,
+		canvasWidth: SCREEN_WIDTH,
+		canvasHeight: SCREEN_HEIGHT,
+		imageCache,
+		runtime: runtimeProxy,
+		inputController,
+	});
+
+	const connectRuntime = Promise.all([
+		import(EASY_MULTIPLAYER_V04_ENTRY),
+		import(WORKER_BRIDGE_TRANSPORT_URL),
+	]).then(async ([{ EasyMultiplayer }, { WorkerBridgeTransport }]) => {
+		const transport = new WorkerBridgeTransport({
+			localId: bridge.localId(),
+			namespace: BRIDGE_NAMESPACE,
+			postMessage: bridge.queue,
+			addEventListener: bridge.addEventListener,
+		});
+		runtime = createTrashBattleEmRuntime({
+			EasyMultiplayer,
+			transport,
+			inputController,
+			dev: configuration.dev !== false,
+		});
+		await runtime.connect();
+		return runtime;
+	});
+
+	const ready = Promise.all([imageCache.preload(), connectRuntime])
+		.then(() => runtime)
+		.catch((error) => {
+			console.error('Trash Battle Webspace startup failed', error);
+			return null;
+		});
+
+	function frame() {
+		if (destroyed) return Promise.resolve(false);
+		if (frameInFlight) return frameInFlight;
+		frameInFlight = Promise.resolve(runtimeProxy.pump())
+			.then(() => {
+				if (destroyed) return false;
+				renderFrame(host, host.now());
+				display.screen.texture.needsUpdate = true;
+				return true;
+			})
+			.catch((error) => {
+				console.error('Trash Battle frame failed', error);
+				return false;
+			})
+			.finally(() => { frameInFlight = null; });
+		return frameInFlight;
+	}
+
+	function pixelFromUv(uv) {
+		if (!uv || !Number.isFinite(uv.x) || !Number.isFinite(uv.y)) return null;
+		// uv in 0..1, origin top-left, NO y-flip (the renderer draws with a
+		// top-left origin so uv maps straight to canvas pixels).
+		return { x: uv.x * SCREEN_WIDTH, y: uv.y * SCREEN_HEIGHT };
+	}
+
+	function receiveInteraction(event) {
+		if (destroyed || !host || !event) return false;
+		const type = event.type;
+		if (type === 'keydown' || type === 'keyup') {
+			const releasing = type === 'keyup';
+			// Forward to the SHARED handleKey. In lobby/select it drives joins and
+			// character selection; in the game state it routes gameplay intent to
+			// host.sendKeyDown/sendKeyUp, which feed the worker input controller
+			// (the single source for the EM input sampler). No double-drive.
+			const keyFunction = inputController.keyFunctionForEvent(event);
+			if (keyFunction) handleKey(host, keyFunction, releasing);
+			return keyFunction !== null;
+		}
+		if (event.interactionId !== SCREEN_INTERACTION_ID) return false;
+		if (type === 'pointerdown') {
+			const point = pixelFromUv(event.uv);
+			if (point) pointerActivate(host, point.x, point.y);
+			return true;
+		}
+		if (type === 'pointermove') {
+			const point = pixelFromUv(event.uv);
+			if (point) pointerMove(host, point.x, point.y);
+			return true;
+		}
+		if (type === 'pointerup' || type === 'pointercancel') return true;
+		return false;
+	}
+
+	const previousAnimate = scope.animate;
+	const previousReceiveInteraction = scope.ReceiveInteraction;
+	const previousGetSceneDataToSend = scope.GetSceneDataToSend;
+	const previousReceiveSceneData = scope.ReceiveSceneData;
+	const animate = () => frame();
+	scope.Start = () => true;
+	scope.animate = animate;
+	scope.ReceiveInteraction = receiveInteraction;
+	scope.GetSceneDataToSend = bridge.send;
+	scope.ReceiveSceneData = bridge.receive;
+	scope.InspectTrashBattle = () => (runtime ? runtime.status() : null);
+	scope.Teardown = () => {
+		if (destroyed) return false;
+		destroyed = true;
+		const disconnected = runtime?.disconnect() || Promise.resolve(true);
+		display.scene.remove(display.screen.mesh, display.screen.frame);
+		display.screen.mesh.geometry.dispose();
+		display.screen.material.dispose();
+		display.screen.texture.dispose();
+		display.screen.frame.geometry.dispose();
+		display.screen.frame.material.dispose();
+		if (scope.animate === animate) scope.animate = previousAnimate;
+		if (scope.ReceiveInteraction === receiveInteraction) scope.ReceiveInteraction = previousReceiveInteraction;
+		if (scope.GetSceneDataToSend === bridge.send) scope.GetSceneDataToSend = previousGetSceneDataToSend;
+		if (scope.ReceiveSceneData === bridge.receive) scope.ReceiveSceneData = previousReceiveSceneData;
+		delete scope.InspectTrashBattle;
+		return Promise.resolve(disconnected).then(() => { bridge.destroy(); return true; });
+	};
+
+	scope.postMessage?.({
+		type: 'hostControl',
+		data: {
+			type: 'trash-battle-ready-v1',
+			packageId: TRASH_BATTLE_PACKAGE_ID,
+			packageVersion: TRASH_BATTLE_PACKAGE_VERSION,
+			easyMultiplayerEntry: EASY_MULTIPLAYER_V04_ENTRY,
+			secureRandomness: typeof globalThis.crypto?.getRandomValues === 'function',
+		},
+	});
+
+	// Render the loading screen immediately (host is not ready yet, so guard).
+	void frame();
+	return Object.freeze({
+		get runtime() { return runtime; },
+		get host() { return host; },
+		display,
+		imageCache,
+		inputController,
+		receiveInteraction,
+		frame,
+		ready,
+		teardown: scope.Teardown,
+	});
+}
+
+const packageConfiguration = globalThis.TRASH_BATTLE_CONFIGURATION || Object.freeze({
+	reviewWorld: true,
+	dev: true,
+	resourceBaseUrl: DEFAULT_RESOURCE_BASE_URL,
+});
+
+export const trashBattleObjectRuntime = packageConfiguration.autoBoot === false
+	? null
+	: bootTrashBattleObject({ configuration: packageConfiguration });

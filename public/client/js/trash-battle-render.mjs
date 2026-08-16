@@ -1535,6 +1535,18 @@ starfases[4] = [50,255,255];
 starfases[5] = [255,50,255];
 
 function generateRGBKs( img ) {
+	// WORKER BOUNDARY (single documented seam): the rainbow star tint below
+	// converts a canvas to an <Image> via `rendercanvas.toDataURL()` + `new
+	// Image()`. A Webspace content worker cannot do that synchronously
+	// (OffscreenCanvas.toDataURL is host-shimmed to 'OC:<id>' and `new Image()`
+	// is unavailable), so a starred player would crash rendering. When the host
+	// declares it cannot convert a canvas to an Image, skip tint generation and
+	// return null; player.draw()'s `this.starred && this.starredSprites[...]`
+	// guard then draws the untinted sprite. Cosmetic only. DOM hosts (flag
+	// unset/true) are unaffected and stay pixel-identical.
+	if (host && host.supportsCanvasToImage === false) {
+		return null;
+	}
 	var w = img.width;
 	if(w == 0)
 	{
