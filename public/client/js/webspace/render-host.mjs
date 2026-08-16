@@ -85,16 +85,30 @@
  *
  * Portability helpers added to the contract (see substitution notes 3-4):
  *
- * @property {(width: number, height: number) => (OffscreenCanvas|HTMLCanvasElement)} [createScratchCanvas]
+ * @property {(width: number, height: number) => (OffscreenCanvas|HTMLCanvasElement)} createScratchCanvas
  *   Allocates an offscreen scratch/tint/pattern buffer. DOM host:
  *   `document.createElement('canvas')`; worker host: `new OffscreenCanvas(w,h)`.
- *   Not used by the M1 (loading/lobby/select) screens, but part of the contract
- *   so the in-game screens can be added later without reshaping the seam.
+ *   REQUIRED for the in-game screen (M2): the level draw buffer, the star tint
+ *   buffers and the floor pattern tile all allocate through it. (The callers
+ *   pass (0,0) and then set `.width`/`.height`, so any starting size works.)
  *
  * @property {(style: string) => void} [setCursor]
  *   OPTIONAL. Applies a CSS cursor style for lobby/select hover feedback
  *   (game.html wrote `c.style.cursor`). No-op / absent in worker hosts where
  *   there is no cursor element.
+ *
+ * In-game hooks (M2), all OPTIONAL and no-op when absent:
+ *
+ * @property {(action: string) => void} [sendKeyDown]
+ * @property {(action: string) => void} [sendKeyUp]
+ *   Route gameplay key intent (game.html's `game.keyDownSend`/`keyUpSend`, which
+ *   targeted `window.trashBattleLocalInputController`). The worker feeds gameplay
+ *   input separately, so a worker host typically leaves these unset/overridden.
+ *
+ * @property {(presentationEvents: Array) => void} [consumeSoundEvents]
+ *   Consumes the frame's presentation events for sound playback (game.html's
+ *   `window.trashBattleSoundEventConsumer.consume(...)`). Purely audio; no-op for
+ *   a silent host.
  */
 
 // Design-space constants, copied VERBATIM from game.html. Design coordinates

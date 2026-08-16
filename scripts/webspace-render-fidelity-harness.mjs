@@ -71,7 +71,7 @@ async function main() {
 		throw new Error('Harness boot failed: ' + harnessError);
 	}
 
-	const scenes = ['lobby-empty', 'lobby-2p', 'select'];
+	const scenes = ['lobby-empty', 'lobby-2p', 'select', 'game', 'score'];
 	const results = [];
 	for (const scene of scenes) {
 		await page.evaluate((name) => window.__renderScene(name), scene);

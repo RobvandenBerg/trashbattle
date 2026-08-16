@@ -30,6 +30,7 @@ function preloadImage(src) {
 
 const rasterPaths = {
   'backgrounds/lobby.png': '/public/client/backgrounds/lobby.png',
+  'backgrounds/background2.png': '/public/client/backgrounds/background2.png',
   'images/default_profile_picture.png': '/public/client/images/default_profile_picture.png',
 };
 
@@ -157,11 +158,105 @@ async function boot() {
     };
   }
 
+  // Basic level geometry (public/client/js/level.js basicLevel()).
+  function basicLevelFloors() {
+    const levelWidth = 2730;
+    const levelHeight = 2048;
+    return [
+      { x: -128, y: levelHeight - 64, width: levelWidth + 128 },
+      { x: -128, y: Math.round(levelHeight / 4 * 3) - 64, width: 950 + 128 },
+      { x: levelWidth - 950, y: Math.round(levelHeight / 4 * 3) - 64, width: 950 },
+      { x: Math.round(levelWidth / 4), y: Math.round(levelHeight / 2) - 64, width: Math.round(levelWidth / 2) },
+      { x: -128, y: Math.round(levelHeight / 4) - 64, width: 1150 + 128 },
+      { x: levelWidth - 1150, y: Math.round(levelHeight / 4) - 64, width: 1150 },
+    ];
+  }
+
+  function gameFrame() {
+    const level = {
+      levelId: 0,
+      levelWidth: 2730,
+      levelHeight: 2048,
+      viewWidth: 2730,
+      viewHeight: 2048,
+      loop: false,
+      floors: basicLevelFloors(),
+    };
+    const players = [
+      { username: 'Player 1', character: 'trashmanred', sprite: 'walk_right', x: 300, y: 1728, height: 256, dead: false, intrashcan: false, invincibility: 0, close: false, starred: false, lives: 3, coins: 2 },
+      { username: 'Player 2', character: 'trashmanblue', sprite: 'walk_left', x: 1180, y: 704, height: 256, dead: false, intrashcan: false, invincibility: 0, close: false, starred: false, lives: 2, coins: 5 },
+    ];
+    const enemies = [
+      { identifier: 'e1', character: 'banana', sprite: 'walk_right', x: 820, y: 1856, height: 128, intrashcan: false, angle: 0 },
+    ];
+    const items = [
+      { identifier: 'i1', character: 'coin', sprite: 'normal', x: 1000, y: 1500, height: 128, intrashcan: false, angle: 0, disappearing: 0 },
+      { identifier: 'i2', character: 'star', sprite: 'normal', x: 1650, y: 1300, height: 128, intrashcan: false, angle: 0, disappearing: 0 },
+    ];
+    const trashcans = [
+      { x: 2250, y: 1600, character: 'trashcan', sprite: 'open', holdingUsername: null },
+    ];
+    return {
+      presentationPhase: 'game',
+      round: 1,
+      gameStarting: false,
+      gameStarts: 0,
+      getready: false,
+      level,
+      players,
+      selectablePlayers: [],
+      enemies,
+      items,
+      trashcans,
+      floorHitpoints: [[0, 500]],
+      floorEffectKeys: [],
+      presentationEvents: [],
+      goal: { visible: false, coins: 10, itemSettings: {} },
+      renderTime: { tick: 0, timeMs: 0 },
+      scoreState: 0,
+      won: null,
+      gameEnd: null,
+      maxScore: 5,
+      localParticipantName: 'Player 1',
+    };
+  }
+
+  function scoreFrame() {
+    const players = [
+      { username: 'Player 1', character: 'trashmanred', slot: 0, totalScore: 3, coinsTotal: 12, coinsGained: 3, ranking: 100, rankingGained: 10, place: 1, expression: 'happy', showWinBin: true },
+      { username: 'Player 2', character: 'trashmanblue', slot: 1, totalScore: 1, coinsTotal: 5, coinsGained: 1, ranking: 50, rankingGained: 2, place: 2, expression: 'sad', showWinBin: true },
+    ];
+    return {
+      presentationPhase: 'score',
+      round: 2,
+      gameStarting: false,
+      gameStarts: 0,
+      getready: false,
+      level: null,
+      players,
+      selectablePlayers: [],
+      enemies: [],
+      items: [],
+      trashcans: [],
+      floorHitpoints: [],
+      presentationEvents: [],
+      scoreState: 8,
+      won: 'Player 1',
+      gameEnd: 'somebodyWon',
+      maxScore: 5,
+      localParticipantName: 'Player 1',
+    };
+  }
+
   const scenes = {
     'lobby-empty': lobbyEmptyFrame,
     'lobby-2p': lobbyTwoPlayerFrame,
     'select': selectFrame,
+    'game': gameFrame,
+    'score': scoreFrame,
   };
+
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 
   window.__renderScene = async (name) => {
     host.__frame = scenes[name]();
@@ -170,9 +265,20 @@ async function boot() {
     renderFrame(host, performance.now());
     // A second frame guarantees any first-frame state (startTime/lastState) is
     // applied and the raster draws have flushed.
-    await new Promise((r) => requestAnimationFrame(r));
+    await nextFrame();
     renderFrame(host, performance.now());
-    await new Promise((r) => requestAnimationFrame(r));
+    await nextFrame();
+    // The score screen's win-bin rise + coin count-up are wall-clock driven
+    // (host.now()); let them settle so the screenshot is representative. The
+    // in-game entity walk animation is mirror-time driven, so extra frames are
+    // harmless there.
+    if (name === 'score' || name === 'game') {
+      const settleUntil = performance.now() + 1300;
+      while (performance.now() < settleUntil) {
+        renderFrame(host, performance.now());
+        await nextFrame();
+      }
+    }
     return true;
   };
 
