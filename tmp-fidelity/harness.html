@@ -1,0 +1,189 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Trash Battle shared-renderer fidelity harness</title>
+<style>
+  html,body { margin:0; padding:0; background:#222; }
+  /* Backing size carries the game-area aspect 2730:2048 (no sidebar). */
+  #game { display:block; width:1365px; height:1024px; background:#000; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1365" height="1024"></canvas>
+<script type="module">
+import { renderFrame } from '/public/client/js/trash-battle-render.mjs';
+// Side-effect import: sets window.trashBattleSpriteAtlasReady /
+// window.trashBattleSpriteAtlasImages exactly as the game page does.
+import '/public/client/js/sprite-atlas-bootstrap.mjs';
+
+const CANVAS_W = 1365;
+const CANVAS_H = 1024;
+
+// Preload the non-atlas raster resources the same way the game does (plain
+// HTMLImageElement, fully decoded before first draw).
+function preloadImage(src) {
+  const image = new Image();
+  image.src = src;
+  return (image.decode ? image.decode() : Promise.resolve()).then(() => image);
+}
+
+const rasterPaths = {
+  'backgrounds/lobby.png': '/public/client/backgrounds/lobby.png',
+  'images/default_profile_picture.png': '/public/client/images/default_profile_picture.png',
+};
+
+const transparent1x1 = (() => {
+  const c = document.createElement('canvas');
+  c.width = 1; c.height = 1;
+  return c;
+})();
+
+async function boot() {
+  // Load the sprite atlas EXACTLY as the game does (manifest + atlas png ->
+  // per-sprite canvases on window.trashBattleSpriteAtlasImages).
+  const atlasImages = await window.trashBattleSpriteAtlasReady;
+
+  const raster = {};
+  for (const [key, src] of Object.entries(rasterPaths)) {
+    raster[key] = await preloadImage(src);
+  }
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  const captured = { intents: [] };
+
+  /** @type {import('/public/client/js/webspace/render-host.mjs.js').RenderHost} */
+  const host = {
+    ctx,
+    canvasWidth: CANVAS_W,
+    canvasHeight: CANVAS_H,
+    getImage(path) {
+      if (path.indexOf('sprites/') === 0) {
+        return atlasImages[path] || transparent1x1;
+      }
+      return raster[path] || transparent1x1;
+    },
+    now: () => performance.now(),
+    soundEnabled: false,
+    playSound: (name) => captured.intents.push(['playSound', name]),
+    stopSound: (name) => captured.intents.push(['stopSound', name]),
+    setMusic: (name) => captured.intents.push(['setMusic', name]),
+    getMirrorFrame: () => host.__frame,
+    localName: 'Player 1',
+    setLocalClaimSlot: (slot) => captured.intents.push(['setLocalClaimSlot', slot]),
+    setLocalCharacter: (index) => captured.intents.push(['setLocalCharacter', index]),
+    requestStart: () => captured.intents.push(['requestStart']),
+    requestRematch: () => captured.intents.push(['requestRematch']),
+    createScratchCanvas: (w, h) => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      return c;
+    },
+    setCursor: () => {},
+    __frame: null,
+  };
+
+  // --- synthetic mirror frames (shape = mirror-render-adapter output) ------
+
+  function lobbyEmptyFrame() {
+    return {
+      presentationPhase: 'lobby',
+      round: 0,
+      gameStarting: false,
+      gameStarts: 0,
+      getready: false,
+      level: null,
+      players: [],
+      selectablePlayers: [],
+      scoreState: 0,
+      won: null,
+      gameEnd: null,
+      maxScore: 5,
+      localParticipantName: null,
+    };
+  }
+
+  function lobbyTwoPlayerFrame() {
+    const players = [];
+    players[0] = { username: 'Player 1', slot: 0, playerNumber: 1, userid: 0, coins: 0, ranking: 0 };
+    players[1] = { username: 'Player 2', slot: 1, playerNumber: 2, userid: 0, coins: 0, ranking: 0 };
+    return {
+      presentationPhase: 'lobby',
+      round: 0,
+      gameStarting: false,
+      gameStarts: 0,
+      getready: false,
+      level: null,
+      players,
+      selectablePlayers: [],
+      scoreState: 0,
+      won: null,
+      gameEnd: null,
+      maxScore: 5,
+      localParticipantName: 'Player 1',
+    };
+  }
+
+  function selectFrame() {
+    const characters = ['trashmanred', 'trashmanblue', 'trashmangreen', 'trashmanyellow'];
+    const colours = ['red', 'blue', 'yellow', 'green'];
+    const selectablePlayers = characters.map((character, index) => ({
+      character,
+      sprite: character,
+      x: index % 2 + 1,
+      y: Math.floor(index / 2) + 1,
+      hoveringUsers: index === 1 ? [['Player 2', 'blue']] : [],
+      selectedUser: index === 0 ? ['Player 1', colours[0]] : null,
+    }));
+    const players = [];
+    players[0] = { username: 'Player 1', slot: 0, userid: 0, coins: 0, ranking: 0, selectedCharacter: 0 };
+    players[1] = { username: 'Player 2', slot: 1, userid: 0, coins: 0, ranking: 0 };
+    return {
+      presentationPhase: 'playerselection',
+      round: 0,
+      gameStarting: false,
+      gameStarts: 0,
+      getready: false,
+      level: null,
+      players,
+      selectablePlayers,
+      scoreState: 0,
+      won: null,
+      gameEnd: null,
+      maxScore: 5,
+      localParticipantName: 'Player 1',
+    };
+  }
+
+  const scenes = {
+    'lobby-empty': lobbyEmptyFrame,
+    'lobby-2p': lobbyTwoPlayerFrame,
+    'select': selectFrame,
+  };
+
+  window.__renderScene = async (name) => {
+    host.__frame = scenes[name]();
+    // Ensure webfont fallback metrics are settled.
+    if (document.fonts && document.fonts.ready) { await document.fonts.ready; }
+    renderFrame(host, performance.now());
+    // A second frame guarantees any first-frame state (startTime/lastState) is
+    // applied and the raster draws have flushed.
+    await new Promise((r) => requestAnimationFrame(r));
+    renderFrame(host, performance.now());
+    await new Promise((r) => requestAnimationFrame(r));
+    return true;
+  };
+
+  window.__capturedIntents = () => captured.intents.slice();
+  window.__harnessReady = true;
+}
+
+boot().catch((error) => {
+  window.__harnessError = String(error && error.stack || error);
+  console.error(error);
+});
+</script>
+</body>
+</html>
