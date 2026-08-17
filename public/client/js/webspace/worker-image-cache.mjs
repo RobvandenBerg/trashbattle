@@ -91,13 +91,17 @@ async function fetchImageBitmap(url, { fetchImpl, createBitmap }) {
  * (returns `{ manifest, pages, get(name, frameIndex) }`) but backed by
  * `ImageBitmap` pages fetched without the DOM.
  */
-async function loadWorkerAtlas(manifestUrl, { fetchImpl, createBitmap }) {
-	const response = await fetchImpl(manifestUrl, { cache: 'no-cache' });
-	if (!response.ok) throw new Error(`SPRITE_ATLAS_MANIFEST_FAILED: ${response.status}`);
-	const manifest = await response.json();
+async function loadWorkerAtlas(manifestUrl, { fetchImpl, createBitmap, manifest: bundledManifest = null, resolvePage = null }) {
+	let manifest = bundledManifest;
+	if (!manifest) {
+		const response = await fetchImpl(manifestUrl, { cache: 'no-cache' });
+		if (!response.ok) throw new Error(`SPRITE_ATLAS_MANIFEST_FAILED: ${response.status}`);
+		manifest = await response.json();
+	}
 	const base = new URL(manifestUrl);
+	const pageUrl = (file) => (resolvePage ? resolvePage(file) : new URL(file, base).href);
 	const pages = await Promise.all((manifest.pages || []).map((file) =>
-		fetchImageBitmap(new URL(file, base).href, { fetchImpl, createBitmap })));
+		fetchImageBitmap(pageUrl(file), { fetchImpl, createBitmap })));
 	return {
 		manifest,
 		pages,
@@ -121,21 +125,38 @@ async function loadWorkerAtlas(manifestUrl, { fetchImpl, createBitmap }) {
 
 /**
  * @param {object} [options]
- * @param {string} options.baseUrl absolute URL of the package `resources/` dir
- *   (e.g. `https://3dsplaza.com/webspace/packages/games/trash-battle/resources/`).
+ * @param {string} options.baseUrl absolute URL of the package `resources/` dir.
+ *   Only used as an https FALLBACK; in the content worker the CSP is
+ *   `connect-src blob: data:`, so https fetches are blocked and the bundled
+ *   `data:` assets below are the real load path.
+ * @param {Record<string,string>|null} [options.bundledAssets] map of
+ *   resource-relative path -> `data:` URL (atlas page, backgrounds, ui images),
+ *   injected by the Plaza build. Fetching a `data:` URL is CSP-allowed.
+ * @param {object|null} [options.bundledManifest] the sprite atlas manifest JSON,
+ *   inlined by the build so the atlas needs no https manifest fetch.
  * @param {typeof fetch} [options.fetchImpl]
  * @param {(blob: Blob) => Promise<any>} [options.createBitmap]
  */
 export function createWorkerImageCache({
 	baseUrl,
+	bundledAssets = null,
+	bundledManifest = null,
 	fetchImpl = globalThis.fetch,
 	createBitmap = (blob) => globalThis.createImageBitmap(blob),
 } = {}) {
-	if (!baseUrl) throw new Error('TRASH_BATTLE_IMAGE_CACHE_BASE_URL_REQUIRED');
-	const base = new URL(baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
+	if (!baseUrl && !bundledAssets) throw new Error('TRASH_BATTLE_IMAGE_CACHE_BASE_URL_REQUIRED');
+	const base = baseUrl ? new URL(baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`) : null;
 	const cache = new Map();
 	const fallback = createTransparentFallback();
 	let ready = null;
+
+	// Prefer the CSP-allowed bundled `data:` URL; fall back to the https base
+	// (used by the standalone/tests, not by the sandboxed content worker).
+	const resolveAssetUrl = (path) => {
+		if (bundledAssets && bundledAssets[path]) return bundledAssets[path];
+		if (base) return new URL(path, base).href;
+		throw new Error(`TRASH_BATTLE_ASSET_UNRESOLVED: ${path}`);
+	};
 
 	const documentShim = {
 		createElement(kind) {
@@ -145,9 +166,11 @@ export function createWorkerImageCache({
 	};
 
 	async function preloadAtlas() {
-		const atlas = await loadWorkerAtlas(new URL(SPRITE_MANIFEST_PATH, base).href, {
+		const atlas = await loadWorkerAtlas(resolveAssetUrl(SPRITE_MANIFEST_PATH), {
 			fetchImpl,
 			createBitmap,
+			manifest: bundledManifest,
+			resolvePage: (pageFile) => resolveAssetUrl(`generated/sprites/${pageFile}`),
 		});
 		const sprites = await materializeAtlasSprites({ atlas, documentObject: documentShim });
 		for (const [key, drawable] of Object.entries(sprites)) cache.set(key, drawable);
@@ -156,7 +179,7 @@ export function createWorkerImageCache({
 	async function preloadRasters() {
 		const paths = [...BACKGROUND_ASSETS, ...UI_IMAGE_ASSETS];
 		await Promise.all(paths.map(async (path) => {
-			const bitmap = await fetchImageBitmap(new URL(path, base).href, { fetchImpl, createBitmap });
+			const bitmap = await fetchImageBitmap(resolveAssetUrl(path), { fetchImpl, createBitmap });
 			cache.set(path, bitmap);
 		}));
 	}

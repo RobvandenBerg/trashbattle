@@ -41,6 +41,14 @@ const SCREEN_HEIGHT = 768;
 // base must be an explicit absolute URL, overridable via configuration.
 const DEFAULT_RESOURCE_BASE_URL = 'https://3dsplaza.com/webspace/packages/games/trash-battle/resources/';
 
+// The Plaza build inlines the atlas page, backgrounds and ui images as `data:`
+// URLs, plus the sprite manifest JSON. The content worker CSP is
+// `connect-src blob: data:`, so https asset fetches are BLOCKED; these bundled
+// `data:` assets are the real (CSP-allowed) load path. `typeof` guards keep the
+// module importable in the standalone/tests where the defines are absent.
+const BUNDLED_ASSETS = typeof __TRASH_BATTLE_BUNDLED_ASSETS__ === 'object' ? __TRASH_BATTLE_BUNDLED_ASSETS__ : null;
+const BUNDLED_SPRITE_MANIFEST = typeof __TRASH_BATTLE_SPRITE_MANIFEST__ === 'object' ? __TRASH_BATTLE_SPRITE_MANIFEST__ : null;
+
 /**
  * Scene-data bridge. COPIED from breakout.js createBreakoutSceneDataBridge with
  * the namespace changed to `content:trash-battle-em`; the transport batching /
@@ -182,7 +190,11 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 
 	const display = createScreens({ scope, configuration });
 	const resourceBaseUrl = configuration.resourceBaseUrl || DEFAULT_RESOURCE_BASE_URL;
-	const imageCache = createWorkerImageCache({ baseUrl: resourceBaseUrl });
+	const imageCache = createWorkerImageCache({
+		baseUrl: resourceBaseUrl,
+		bundledAssets: BUNDLED_ASSETS,
+		bundledManifest: BUNDLED_SPRITE_MANIFEST,
+	});
 	const inputController = createWorkerInputController();
 	const bridge = createTrashBattleSceneDataBridge(scope);
 
