@@ -35,6 +35,10 @@ const SCREEN_INTERACTION_ID = 'Trash Battle Screen';
 // Game area aspect is 2730:2048 (~4:3). The draw surface carries that aspect.
 const SCREEN_WIDTH = 1024;
 const SCREEN_HEIGHT = 768;
+// IMPORTANT: `import.meta.url` is NOT reliable in the Webspace content worker
+// (es-module-shims leaves it undefined, and `new URL('./', undefined)` throws
+// "Invalid URL" at module eval, killing the worker before it can render). So the
+// base must be an explicit absolute URL, overridable via configuration.
 const DEFAULT_RESOURCE_BASE_URL = 'https://3dsplaza.com/webspace/packages/games/trash-battle/resources/';
 
 /**
@@ -350,6 +354,38 @@ const packageConfiguration = globalThis.TRASH_BATTLE_CONFIGURATION || Object.fre
 	resourceBaseUrl: DEFAULT_RESOURCE_BASE_URL,
 });
 
-export const trashBattleObjectRuntime = packageConfiguration.autoBoot === false
-	? null
-	: bootTrashBattleObject({ configuration: packageConfiguration });
+// Resilience: an incidental async failure in a co-loaded module or in the EM
+// connect path should NOT terminate the whole content worker (which would blank
+// the pane). We surface diagnostics to the host but keep the worker alive so the
+// renderer/loading screen still paints. Critical boot errors still throw.
+function installWorkerResilience(scope) {
+	if (!scope || typeof scope.addEventListener !== 'function') return;
+	const report = (kind, message, stack) => {
+		try { scope.postMessage?.({ type: 'hostControl', data: { type: 'trash-battle-diag', kind, message, stack } }); } catch (_) { /* ignore */ }
+	};
+	scope.addEventListener('unhandledrejection', (event) => {
+		const reason = event?.reason;
+		report('unhandledrejection', reason?.message ?? String(reason), reason?.stack ? String(reason.stack) : null);
+		event?.preventDefault?.();
+	});
+	// Report-only (no preventDefault): the content code shares this worker with
+	// the host workerloader, so we must not swallow errors the host relies on.
+	scope.addEventListener('error', (event) => {
+		report('error', event?.message ?? 'worker error', event?.error?.stack ? String(event.error.stack) : `${event?.filename}:${event?.lineno}:${event?.colno}`);
+	});
+}
+
+function bootTrashBattleSafely() {
+	if (packageConfiguration.autoBoot === false) return null;
+	installWorkerResilience(typeof self !== 'undefined' ? self : globalThis);
+	try {
+		return bootTrashBattleObject({ configuration: packageConfiguration });
+	} catch (error) {
+		// Cross-origin worker onerror sanitizes the stack; smuggle it through the
+		// (leaked) error message so a /dev preview can pinpoint the failing line.
+		const detail = error && error.stack ? String(error.stack).replace(/\s+/g, ' ') : String(error);
+		throw new Error('TB_BOOT_FAILED :: ' + detail);
+	}
+}
+
+export const trashBattleObjectRuntime = bootTrashBattleSafely();

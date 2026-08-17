@@ -26,7 +26,34 @@
  * path returns a 1x1 transparent fallback (matching the render-host contract).
  */
 
-import { materializeAtlasSprites } from '../sprite-atlas-bootstrap.mjs';
+// NOTE: intentionally NOT importing from `../sprite-atlas-bootstrap.mjs`. That
+// module runs `window.trashBattleSpriteAtlasReady = startSpriteAtlasBootstrap()`
+// at top level guarded only by `typeof window/document !== 'undefined'`. A
+// Webspace content Worker shims BOTH `window` and `document`, so importing it
+// would fire that DOM bootstrap inside the worker (an unhandled 404 rejection).
+// The tiny pure `materializeAtlasSprites` is inlined below instead.
+function materializeAtlasSprites({ atlas, documentObject } = {}) {
+	const images = Object.create(null);
+	for (const [name, sprite] of Object.entries(atlas.manifest.sprites)) {
+		const frames = sprite.frames.map((frame, index) => atlas.get(name, index));
+		const canvas = documentObject.createElement('canvas');
+		canvas.width = sprite.width * frames.length;
+		canvas.height = sprite.height;
+		const context = canvas.getContext('2d');
+		for (let index = 0; index < frames.length; index += 1) {
+			const frame = frames[index];
+			context.drawImage(
+				frame.image,
+				frame.sx, frame.sy, frame.swidth, frame.sheight,
+				index * sprite.width, 0, sprite.width, sprite.height,
+			);
+		}
+		canvas.trashBattleFrameCount = frames.length;
+		canvas.trashBattleFrameDurations = frames.map((frame) => frame.durationMs);
+		images[`sprites/${name}`] = canvas;
+	}
+	return images;
+}
 
 // Non-atlas assets the M1 (loading/lobby/select) renderer draws. Keys are the
 // EXACT strings the renderer passes to host.getImage(...).
