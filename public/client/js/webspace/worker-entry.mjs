@@ -17,7 +17,7 @@
 
 import * as THREE from 'three';
 
-import { renderFrame } from '../trash-battle-render.mjs';
+import { renderFrame, renderProfile } from '../trash-battle-render.mjs';
 import { pointerActivate, pointerMove, handleKey } from '../trash-battle-input.mjs';
 import { createWorkerImageCache } from './worker-image-cache.mjs';
 import { createWorkerInputController } from './worker-input-controller.mjs';
@@ -205,13 +205,15 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 	// A stable proxy so the RenderHost (and the loading-screen frame) exist from
 	// boot; it forwards to the real EM runtime once connected, and stays inert
 	// (null mirror -> loading screen, no-op intents) until then.
+	// Diagnostics counters (read by the input debug log below).
+	const intentDiag = { start: 0, rematch: 0, lastClaim: undefined };
 	const runtimeProxy = Object.freeze({
 		getMirrorFrame: () => (runtime ? runtime.getMirrorFrame() : null),
 		localId: () => (runtime ? runtime.localId() : null),
-		setClaimSlot: (slot) => runtime?.setClaimSlot(slot),
+		setClaimSlot: (slot) => { intentDiag.lastClaim = slot; return runtime?.setClaimSlot(slot); },
 		setCharacter: (choice) => runtime?.setCharacter(choice),
-		requestStart: () => runtime?.requestStart(),
-		requestRematch: () => runtime?.requestRematch(),
+		requestStart: () => { intentDiag.start += 1; return runtime?.requestStart(); },
+		requestRematch: () => { intentDiag.rematch += 1; return runtime?.requestRematch(); },
 		status: () => (runtime ? runtime.status() : null),
 		pump: () => (runtime ? runtime.pump() : Promise.resolve(null)),
 	});
@@ -252,14 +254,47 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 			return null;
 		});
 
+	// --- profiler: splits each frame into EM (sim/rollback/mirror) vs render
+	// (model sync vs canvas draw), logged to the console every few seconds so we
+	// can see where the compute goes. Toggle with configuration.profile (default
+	// on in dev).
+	const perfNow = () => (globalThis.performance && globalThis.performance.now ? globalThis.performance.now() : Date.now());
+	const PROFILE_ENABLED = configuration.profile !== false && configuration.dev !== false;
+	const PROFILE_INTERVAL_MS = Number.isFinite(configuration.profileIntervalMs) ? configuration.profileIntervalMs : 3000;
+	const prof = { frames: 0, em: 0, emMax: 0, render: 0, renderMax: 0, sync: 0, draw: 0, windowStart: perfNow() };
+	function profileRecord(emMs, renderMs) {
+		prof.frames += 1;
+		prof.em += emMs; if (emMs > prof.emMax) prof.emMax = emMs;
+		prof.render += renderMs; if (renderMs > prof.renderMax) prof.renderMax = renderMs;
+		prof.sync += renderProfile.syncMs || 0;
+		prof.draw += Math.max(0, renderMs - (renderProfile.syncMs || 0));
+		const nowMs = perfNow();
+		const elapsed = nowMs - prof.windowStart;
+		if (elapsed >= PROFILE_INTERVAL_MS && prof.frames > 0) {
+			const f = prof.frames;
+			const fps = (f / elapsed) * 1000;
+			console.log(
+				`[TrashBattle perf] ${f}f ${fps.toFixed(0)}fps/${(elapsed / 1000).toFixed(1)}s | `
+				+ `EM ${(prof.em / f).toFixed(2)}ms avg (max ${prof.emMax.toFixed(1)}) | `
+				+ `render ${(prof.render / f).toFixed(2)}ms avg (max ${prof.renderMax.toFixed(1)}) `
+				+ `[sync ${(prof.sync / f).toFixed(2)} + draw ${(prof.draw / f).toFixed(2)}] | phase ${renderProfile.phase}`,
+			);
+			prof.frames = 0; prof.em = 0; prof.emMax = 0; prof.render = 0; prof.renderMax = 0; prof.sync = 0; prof.draw = 0;
+			prof.windowStart = nowMs;
+		}
+	}
+
 	function frame() {
 		if (destroyed) return Promise.resolve(false);
 		if (frameInFlight) return frameInFlight;
+		const tStart = PROFILE_ENABLED ? perfNow() : 0;
 		frameInFlight = Promise.resolve(runtimeProxy.pump())
 			.then(() => {
 				if (destroyed) return false;
+				const tAfterPump = PROFILE_ENABLED ? perfNow() : 0;
 				renderFrame(host, host.now());
 				display.screen.texture.needsUpdate = true;
+				if (PROFILE_ENABLED) profileRecord(tAfterPump - tStart, perfNow() - tAfterPump);
 				return true;
 			})
 			.catch((error) => {
@@ -293,7 +328,20 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 		if (event.interactionId !== SCREEN_INTERACTION_ID) return false;
 		if (type === 'pointerdown') {
 			const point = pixelFromUv(event.uv);
-			if (point) pointerActivate(host, point.x, point.y);
+			if (point) {
+				const startBefore = intentDiag.start;
+				pointerActivate(host, point.x, point.y);
+				if (PROFILE_ENABLED) {
+					const mf = runtimeProxy.getMirrorFrame();
+					const players = (mf && mf.players ? mf.players : []).filter(Boolean).length;
+					console.log(
+						`[TrashBattle input] pointerdown uv=(${event.uv.x.toFixed(3)},${event.uv.y.toFixed(3)}) `
+						+ `px=(${point.x.toFixed(0)},${point.y.toFixed(0)}) phase=${mf ? mf.presentationPhase : '?'} `
+						+ `players=${players} claim=${String(intentDiag.lastClaim)} `
+						+ `start=${intentDiag.start > startBefore ? 'FIRED' : 'no'}`,
+					);
+				}
+			}
 			return true;
 		}
 		if (type === 'pointermove') {

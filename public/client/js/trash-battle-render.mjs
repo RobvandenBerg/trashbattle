@@ -53,6 +53,12 @@ export let uname = null;
 // by the input hit-testing. Exported as a live binding.
 export let userjoined = false;
 
+// Lightweight profiling seam. renderFrame() records how long the model sync
+// (mirror read + projection) took and the current phase; the worker entry reads
+// this to split render time into sync-vs-draw. Zero cost when unread.
+const rfNow = () => (globalThis.performance && globalThis.performance.now ? globalThis.performance.now() : Date.now());
+export const renderProfile = { syncMs: 0, phase: '' };
+
 // game.html globals set once by resources.js `setLoadedImages()`.
 let coinimg = null;
 let rankingimg = null;
@@ -2254,7 +2260,10 @@ export function renderFrame(activeHost, timestamp) {
 	// updateSizes gate below can rebuild the level scratch canvas on resize.
 	var savedGameWidth = gameWidth;
 	var savedGameHeight = gameHeight;
+	var __sync0 = rfNow();
 	syncModel(activeHost); // binds host, populates the model, runs updateScreenSizes()
+	renderProfile.syncMs = rfNow() - __sync0;
+	renderProfile.phase = game.state;
 	var updateSizes = (gameWidth != savedGameWidth || gameHeight != savedGameHeight);
 
 	if(game.state == 'loading')
