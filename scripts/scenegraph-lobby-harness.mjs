@@ -106,42 +106,47 @@ async function boot() {
 
   if (document.fonts && document.fonts.ready) { await document.fonts.ready; }
 
+  // Audit every texture reachable from the scene: identity, size, whether it is
+  // a (static) CanvasTexture, and its current .version (which increments ONLY
+  // when needsUpdate is (re)set -> must stay constant across frames).
+  function auditTextures() {
+    const seen = new Set();
+    const textures = [];
+    let canvasTextureCount = 0;
+    scene.traverse((obj) => {
+      const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
+      for (const mat of mats) {
+        const tex = mat.map;
+        if (tex && !seen.has(tex)) {
+          seen.add(tex);
+          const img = tex.image || (tex.source && tex.source.data);
+          const isCanvas = !!tex.isCanvasTexture;
+          if (isCanvas) canvasTextureCount += 1;
+          textures.push({ uuid: tex.uuid, isCanvasTexture: isCanvas, version: tex.version,
+            w: img ? (img.width || 0) : 0, h: img ? (img.height || 0) : 0 });
+        }
+      }
+    });
+    textures.sort((a, b) => (a.w * a.h) - (b.w * b.h));
+    return { canvasTextureCount, totalTextures: textures.length, textures };
+  }
+
   window.__renderLobby = () => {
     const t = performance.now();
     host.beginFrame();
     renderFrame(host, t);
     host.endFrame();
     renderer.render(scene, camera);
-    return host.ctx.__sceneGraphStats();
+    return { stats: host.ctx.__sceneGraphStats(), audit: auditTextures() };
   };
 
   // Render several frames. First-frame state (startTime/lastState) settles on
   // frame 1; after the scene stabilises NOTHING should re-bind or re-publish.
   const perFrame = [];
   for (let i = 0; i < 6; i += 1) perFrame.push(window.__renderLobby());
-  window.__stats = perFrame[perFrame.length - 1];
-  window.__perFrame = perFrame;
-
-  // Proof there are ZERO CanvasTextures anywhere in the scene: traverse every
-  // material map (and every texture) reachable from the scene and count those
-  // whose isCanvasTexture is true. The host only snapshots CanvasTextures.
-  const seen = new Set();
-  let canvasTextureCount = 0;
-  let totalTextures = 0;
-  scene.traverse((obj) => {
-    const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
-    for (const mat of mats) {
-      for (const slot of ['map', 'alphaMap', 'emissiveMap']) {
-        const tex = mat[slot];
-        if (tex && !seen.has(tex)) {
-          seen.add(tex);
-          totalTextures += 1;
-          if (tex.isCanvasTexture) canvasTextureCount += 1;
-        }
-      }
-    }
-  });
-  window.__textureAudit = { canvasTextureCount, totalTextures };
+  window.__stats = perFrame[perFrame.length - 1].stats;
+  window.__perFrame = perFrame.map((f) => f.stats);
+  window.__perFrameAudit = perFrame.map((f) => f.audit);
   window.__ready = true;
 }
 
@@ -203,7 +208,7 @@ async function main() {
 
 	const stats = await page.evaluate(() => window.__stats);
 	const perFrame = await page.evaluate(() => window.__perFrame);
-	const audit = await page.evaluate(() => window.__textureAudit);
+	const perFrameAudit = await page.evaluate(() => window.__perFrameAudit);
 	const outPath = path.join(OUT_DIR, 'lobby-scenegraph.png');
 	await (await page.$('#gl')).screenshot({ path: outPath });
 
@@ -216,28 +221,39 @@ async function main() {
 		`${stats.fontAtlasWidth}x${stats.fontAtlasHeight}px, ${stats.fontAtlasGlyphCount} glyphs,`,
 		`isCanvasTexture=${stats.fontAtlasIsCanvasTexture}`);
 
-	// --- ZERO-CanvasTexture + stable-bind verification -------------------
+	// --- publish-once verification (static CanvasTexture model) -----------
 	const last = perFrame[perFrame.length - 1];
 	const prev = perFrame[perFrame.length - 2];
 	const stableImageMaps = last.imageMapAssignCount === prev.imageMapAssignCount;
 	const stableGlyphMaps = last.glyphMapAssignCount === prev.glyphMapAssignCount;
+	const boundAtCreation = last.imageNullMapMeshes === 0 && last.glyphNullMapMeshes === 0;
+
+	const lastAudit = perFrameAudit[perFrameAudit.length - 1];
+	const prevAudit = perFrameAudit[perFrameAudit.length - 2];
+	const sig = (a) => JSON.stringify(a.textures.map((t) => [t.uuid, t.version]).sort());
+	const versionsStable = sig(lastAudit) === sig(prevAudit);
+
 	console.log('Per-frame imageMapAssignCount:', perFrame.map((f) => f.imageMapAssignCount).join(' '));
 	console.log('Per-frame glyphMapAssignCount:', perFrame.map((f) => f.glyphMapAssignCount).join(' '));
-	console.log(`Scene texture audit: ${audit.totalTextures} textures, ${audit.canvasTextureCount} CanvasTextures`);
-	console.log('ZERO-CANVASTEXTURE:',
-		`sceneCanvasTextures=${audit.canvasTextureCount}`,
-		`fontAtlasIsCanvasTexture=${stats.fontAtlasIsCanvasTexture}`,
+	console.log('Per-frame image null-map meshes:', perFrame.map((f) => f.imageNullMapMeshes).join(' '));
+	console.log('Scene textures (final frame):');
+	for (const t of lastAudit.textures) {
+		console.log(`  ${t.w}x${t.h} ${t.isCanvasTexture ? 'CanvasTexture' : 'Texture'} v${t.version}`);
+	}
+	console.log('PUBLISH-ONCE:',
 		`imageMaps stable=${stableImageMaps}`,
-		`glyphMaps stable=${stableGlyphMaps}`);
+		`glyphMaps stable=${stableGlyphMaps}`,
+		`boundAtCreation=${boundAtCreation}`,
+		`textureVersionsStable=${versionsStable}`);
 	if (errors.length) {
 		console.log('Console/page errors:');
 		for (const e of errors) console.log('  ' + e);
 	}
-	if (audit.canvasTextureCount !== 0 || stats.fontAtlasIsCanvasTexture) {
-		throw new Error(`ZERO-CANVASTEXTURE VERIFICATION FAILED: ${audit.canvasTextureCount} CanvasTextures in scene`);
+	if (!boundAtCreation) {
+		throw new Error(`BIND-AT-CREATION FAILED: ${last.imageNullMapMeshes} image + ${last.glyphNullMapMeshes} glyph meshes have a null map`);
 	}
-	if (!(stableImageMaps && stableGlyphMaps)) {
-		throw new Error('STABILITY VERIFICATION FAILED: image/glyph map bindings still churn per frame');
+	if (!(stableImageMaps && stableGlyphMaps && versionsStable)) {
+		throw new Error('PUBLISH-ONCE FAILED: textured-mesh bindings or texture versions still churn per frame');
 	}
 }
 

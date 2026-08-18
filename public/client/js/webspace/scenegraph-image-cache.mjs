@@ -89,14 +89,23 @@ export function createSceneGraphImageCache({
 	});
 
 	function makeTexture(imageBitmap) {
-		// new Texture(image) so an ImageBitmap uploads directly (no canvas copy).
-		const tex = new THREE.Texture(imageBitmap);
+		// The Webspace host only ships pixels for OffscreenCanvas-backed textures
+		// (it snapshots them via transferToImageBitmap). A plain Texture(ImageBitmap)
+		// gets a 1x1 placeholder on the host -> blank. So draw the bitmap into an
+		// OffscreenCanvas and use a STATIC CanvasTexture: needsUpdate is set ONCE, so
+		// the host snapshots it a single time at creation (uploaded once) and never
+		// re-snapshots it per frame (its version never changes again).
+		const w = Math.max(1, imageBitmap.width | 0);
+		const h = Math.max(1, imageBitmap.height | 0);
+		const canvas = new OffscreenCanvas(w, h);
+		canvas.getContext('2d').drawImage(imageBitmap, 0, 0);
+		const tex = new THREE.CanvasTexture(canvas);
 		tex.flipY = false;                    // top-left origin UV convention
 		tex.colorSpace = THREE.SRGBColorSpace;
 		tex.minFilter = THREE.NearestFilter;  // crisp sprites (no mip blur)
 		tex.magFilter = THREE.NearestFilter;
 		tex.generateMipmaps = false;
-		tex.needsUpdate = true;
+		tex.needsUpdate = true;               // snapshotted ONCE at creation
 		return tex;
 	}
 

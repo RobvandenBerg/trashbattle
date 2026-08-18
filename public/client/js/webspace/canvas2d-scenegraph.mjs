@@ -43,11 +43,18 @@
  *     bottom vertices -> (u, vBot)
  *
  * Text is drawn as one textured quad PER GLYPH sampled from a BITMAP FONT ATLAS
- * (a single plain `THREE.Texture`, built once, flipY=false, same UV convention).
- * There are ZERO `THREE.CanvasTexture`s in this path: the Webspace host snapshots
- * (transferToImageBitmap) every CanvasTexture in the scene every frame, so a
- * per-string text CanvasTexture could never reach 0% CPU. White glyphs are
- * tinted to fillStyle via the quad material colour.
+ * (a single STATIC CanvasTexture, built once, flipY=false, same UV convention).
+ * White glyphs are tinted to fillStyle via the quad material colour.
+ *
+ * HOST-PUBLICATION MODEL (critical): the Webspace host ships pixels only for
+ * OffscreenCanvas-backed CanvasTextures, and it publishes a mesh's canvas
+ * textures at CREATION (when the mesh is first added to the scene) -- a
+ * material.map assigned AFTER the mesh is added is NOT published (ships as a 1x1
+ * placeholder -> blank). A STATIC CanvasTexture (needsUpdate set ONCE) is
+ * snapshotted a single time at creation and never re-snapshotted per frame.
+ * Therefore every textured mesh (image + glyph) is created WITH its material.map
+ * already bound to its texture and never reassigns it; textured meshes are
+ * BUCKETED by texture and reused across frames (UV / transform / visibility only).
  */
 
 const Z_STEP = 0.0002;
@@ -128,28 +135,44 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	// --- pools ------------------------------------------------------------
 	// Each pooled mesh owns its OWN geometry + material (so colour / opacity /
 	// UVs are per-quad). We advance an index each frame and hide the leftovers.
+	//
+	// CRUCIAL host-publication rule: the Webspace host publishes a mesh's canvas
+	// textures at CREATION time (findSceneCanvasTextures, when the mesh is first
+	// added to the scene). A material.map assigned AFTER the mesh is added is NOT
+	// picked up for runtime publication -> the texture ships as a 1x1 placeholder
+	// (blank). So every textured mesh (image + glyph) must be created WITH its
+	// material.map ALREADY bound to its texture, and never reassign map again.
+	// We therefore BUCKET textured meshes by their bound texture: reuse a mesh
+	// already bound to a texture across frames (only UV / transform / visibility
+	// change per draw). The rect pool has no map, so it stays a flat index pool.
 	const rectPool = [];   // MeshBasicMaterial, no map (fillRect / strokeRect)
-	const imagePool = [];  // MeshBasicMaterial with an atlas/raster map (drawImage)
-	const glyphPool = [];  // MeshBasicMaterial with the font-atlas map (fillText)
 	let rectIndex = 0;
-	let imageIndex = 0;
-	let glyphIndex = 0;
 	let drawCounter = 0;
 
-	// Diagnostics: map (re)assignment counts; must STOP growing after the first
-	// stable frame -> nothing re-binds. (No CanvasTexture exists in this path at
-	// all, so the host never re-snapshots anything.)
+	// Image meshes bucketed by their bound texture (atlas / lobby.png /
+	// background2.png / profile / fallback). imageUsage counts occurrences per
+	// texture THIS frame; allImageMeshes is the flat hide-all list.
+	const imageMeshesByTex = new Map(); // texture -> mesh[]
+	const allImageMeshes = [];
+	const imageUsage = new Map();       // texture -> occurrences used this frame
+
+	// Glyph meshes: all bound to the single font-atlas texture, so a flat index
+	// pool suffices -- but each is still created WITH map bound at construction.
+	const glyphPool = [];
+	let glyphIndex = 0;
+
+	// Diagnostics: how many textured meshes were created (== one-time map binds).
+	// Must STOP growing after the first stable frame -> nothing re-binds, and the
+	// host re-snapshots nothing.
 	let imageMapAssignCount = 0;
 	let glyphMapAssignCount = 0;
 
 	// --- BITMAP FONT ATLAS ------------------------------------------------
-	// CRUCIAL: the Webspace host snapshots (transferToImageBitmap) EVERY
-	// CanvasTexture in the scene, EVERY frame. A per-string text CanvasTexture
-	// therefore can never reach 0% CPU. Instead we rasterise all needed glyphs
-	// ONCE into a single OffscreenCanvas, wrap it in a PLAIN THREE.Texture (NOT a
-	// CanvasTexture -> never re-snapshotted), and draw text as one textured quad
-	// per glyph (white glyphs tinted to fillStyle via the quad material colour).
-	// There are ZERO CanvasTextures in scene-graph mode.
+	// Text is one textured quad per glyph sampled from a font atlas: all printable
+	// ASCII glyphs are rasterised ONCE into a single OffscreenCanvas wrapped in a
+	// STATIC CanvasTexture (needsUpdate set ONCE at creation, so the host snapshots
+	// it a single time and never re-snapshots it per frame -- version never
+	// changes again). White glyphs are tinted to fillStyle via material.color.
 	const FONT_ATLAS_BASE_PX = 64;
 	const FONT_ATLAS_PAD = 2;
 	const FONT_ATLAS_WIDTH = 1024;
@@ -175,30 +198,41 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		return mesh;
 	}
 
-	function acquireImage() {
-		let mesh = imagePool[imageIndex];
+	// Image mesh STABLY bound to `texture` for the `occurrence`-th use of that
+	// texture this frame. Created WITH material.map = texture so the host's
+	// creation snapshot publishes it; map is never reassigned afterwards.
+	function acquireImage(texture) {
+		const occ = imageUsage.get(texture) || 0;
+		imageUsage.set(texture, occ + 1);
+		let bucket = imageMeshesByTex.get(texture);
+		if (!bucket) { bucket = []; imageMeshesByTex.set(texture, bucket); }
+		let mesh = bucket[occ];
 		if (!mesh) {
 			const geom = newQuadGeometry();
-			const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
+			const mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 			mesh = new THREE.Mesh(geom, mat);
 			mesh.frustumCulled = false;
-			imagePool[imageIndex] = mesh;
-			container.add(mesh);
+			bucket[occ] = mesh;
+			allImageMeshes.push(mesh);
+			container.add(mesh);          // published here, WITH map already bound
+			imageMapAssignCount += 1;     // one-time bind at creation
 		}
-		imageIndex += 1;
 		mesh.visible = true;
 		return mesh;
 	}
 
-	function acquireGlyph() {
+	// Glyph mesh bound at creation to the font-atlas `texture` (all glyphs share
+	// the one atlas, so a flat index pool is correct).
+	function acquireGlyph(texture) {
 		let mesh = glyphPool[glyphIndex];
 		if (!mesh) {
 			const geom = newQuadGeometry();
-			const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
+			const mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 			mesh = new THREE.Mesh(geom, mat);
 			mesh.frustumCulled = false;
 			glyphPool[glyphIndex] = mesh;
-			container.add(mesh);
+			container.add(mesh);          // published here, WITH map already bound
+			glyphMapAssignCount += 1;     // one-time bind at creation
 		}
 		glyphIndex += 1;
 		mesh.visible = true;
@@ -265,14 +299,12 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			glyphs.set(r.ch, r);
 		}
 
-		// Wrap in a PLAIN Texture. Prefer an ImageBitmap source (no canvas
-		// reference at all); fall back to the canvas (still a plain Texture, which
-		// the host does NOT snapshot -- only CanvasTextures are snapshotted).
-		let source = atlasCanvas;
-		if (typeof atlasCanvas.transferToImageBitmap === 'function') {
-			source = atlasCanvas.transferToImageBitmap();
-		}
-		const texture = new THREE.Texture(source);
+		// STATIC CanvasTexture: the Webspace host only ships pixels for
+		// OffscreenCanvas-backed textures (a plain Texture gets a 1x1 host
+		// placeholder -> blank text). Keep the atlas canvas and wrap it in a
+		// CanvasTexture with needsUpdate set ONCE, so the host snapshots it a single
+		// time at creation and never re-snapshots it per frame (version stays put).
+		const texture = new THREE.CanvasTexture(atlasCanvas);
 		texture.flipY = false;
 		texture.colorSpace = THREE.SRGBColorSpace;
 		texture.minFilter = THREE.LinearFilter;
@@ -364,15 +396,19 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		// --- frame lifecycle (non-standard helpers the host calls) --------
 		beginFrame() {
 			rectIndex = 0;
-			imageIndex = 0;
 			glyphIndex = 0;
 			drawCounter = 0;
 			tf = [1, 0, 0, 1, 0, 0];
+			// Image meshes are bucketed by texture; hide all and reset the per-
+			// texture occurrence counters. Each is re-shown (transform only) as it
+			// is drawn.
+			for (let i = 0; i < allImageMeshes.length; i += 1) allImageMeshes[i].visible = false;
+			imageUsage.clear();
 		},
 		endFrame() {
 			for (let i = rectIndex; i < rectPool.length; i += 1) rectPool[i].visible = false;
-			for (let i = imageIndex; i < imagePool.length; i += 1) imagePool[i].visible = false;
 			for (let i = glyphIndex; i < glyphPool.length; i += 1) glyphPool[i].visible = false;
+			// Image meshes left unused this frame are already hidden (beginFrame).
 		},
 
 		// --- transform ----------------------------------------------------
@@ -508,16 +544,9 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 				region = { dx: p[0] - dw / 2, dy: p[1] - dh / 2, dw, dh, sx: sTexX, sy: sTexY, sw: sTexW, sh: sTexH };
 			}
 
-			const mesh = acquireImage();
-			// Only (re)assign the map when it actually changes. In a stable scene
-			// the same pool slot draws the same texture each frame, so this fires
-			// once and never re-publishes. (Atlas/raster are plain Textures anyway,
-			// but this also avoids needless shader recompiles.)
-			if (mesh.material.map !== handle.texture) {
-				mesh.material.map = handle.texture;
-				mesh.material.needsUpdate = true;
-				imageMapAssignCount += 1;
-			}
+			// Mesh is bucketed by (and created bound to) this texture, so the host
+			// publishes it at creation and material.map is never reassigned.
+			const mesh = acquireImage(handle.texture);
 			setOpacity(mesh.material, this.globalAlpha);
 			// Rewrite the sub-region UVs only when they change (cheap 8-float guard).
 			const sig = `${region.sx},${region.sy},${region.sw},${region.sh},${texW},${texH}`;
@@ -558,12 +587,8 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 						region = { dx: p[0] - dw / 2, dy: p[1] - dh / 2, dw, dh, sx: rec.ax, sy: rec.ay, sw: rec.cw, sh: rec.ch2 };
 					}
 					if (region) {
-						const mesh = acquireGlyph();
-						if (mesh.material.map !== atlas.texture) {
-							mesh.material.map = atlas.texture; // one-time bind (plain Texture)
-							mesh.material.needsUpdate = true;
-							glyphMapAssignCount += 1;
-						}
+						// Bound to the font-atlas texture at creation (never reassigned).
+						const mesh = acquireGlyph(atlas.texture);
 						setColor(mesh.material, color); // white glyph * colour = fill colour
 						setOpacity(mesh.material, op);
 						const uvSig = `${region.sx},${region.sy},${region.sw},${region.sh}`;
@@ -614,31 +639,46 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	};
 
 	// Diagnostics helper for the harness / profiler.
-	ctx.__sceneGraphStats = () => ({
-		rectQuads: rectIndex,
-		imageQuads: imageIndex,
-		glyphQuads: glyphIndex,
-		totalQuads: rectIndex + imageIndex + glyphIndex,
-		rectPool: rectPool.length,
-		imagePool: imagePool.length,
-		glyphPool: glyphPool.length,
-		imageMapAssignCount,
-		glyphMapAssignCount,
-		fontAtlasBuilt: !!fontAtlas,
-		fontAtlasWidth: fontAtlas ? fontAtlas.texW : 0,
-		fontAtlasHeight: fontAtlas ? fontAtlas.texH : 0,
-		fontAtlasGlyphCount: fontAtlas ? fontAtlas.glyphs.size : 0,
-		// Proof: this path constructs ZERO CanvasTextures.
-		fontAtlasIsCanvasTexture: fontAtlas ? !!fontAtlas.texture.isCanvasTexture : false,
-	});
+	ctx.__sceneGraphStats = () => {
+		let imageVisible = 0;
+		let imageNullMap = 0;
+		for (let i = 0; i < allImageMeshes.length; i += 1) {
+			if (allImageMeshes[i].visible) imageVisible += 1;
+			if (!allImageMeshes[i].material.map) imageNullMap += 1;
+		}
+		let glyphNullMap = 0;
+		for (let i = 0; i < glyphPool.length; i += 1) if (!glyphPool[i].material.map) glyphNullMap += 1;
+		return {
+			rectQuads: rectIndex,
+			imageQuads: imageVisible,
+			glyphQuads: glyphIndex,
+			totalQuads: rectIndex + imageVisible + glyphIndex,
+			rectPool: rectPool.length,
+			imagePool: allImageMeshes.length,
+			imageBuckets: imageMeshesByTex.size,
+			glyphPool: glyphPool.length,
+			imageMapAssignCount,
+			glyphMapAssignCount,
+			// Proof of bind-at-creation: no textured mesh has a null map.
+			imageNullMapMeshes: imageNullMap,
+			glyphNullMapMeshes: glyphNullMap,
+			fontAtlasBuilt: !!fontAtlas,
+			fontAtlasWidth: fontAtlas ? fontAtlas.texW : 0,
+			fontAtlasHeight: fontAtlas ? fontAtlas.texH : 0,
+			fontAtlasGlyphCount: fontAtlas ? fontAtlas.glyphs.size : 0,
+			fontAtlasIsCanvasTexture: fontAtlas ? !!fontAtlas.texture.isCanvasTexture : false,
+		};
+	};
 
 	ctx.dispose = () => {
 		for (const mesh of rectPool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
-		for (const mesh of imagePool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
+		for (const mesh of allImageMeshes) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
 		for (const mesh of glyphPool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
 		if (fontAtlas) fontAtlas.texture.dispose();
 		rectPool.length = 0;
-		imagePool.length = 0;
+		allImageMeshes.length = 0;
+		imageMeshesByTex.clear();
+		imageUsage.clear();
 		glyphPool.length = 0;
 		fontAtlas = null;
 	};
