@@ -42,9 +42,12 @@
  *     top vertices    -> (u, vTop)
  *     bottom vertices -> (u, vBot)
  *
- * Text quads instead use per-string `THREE.CanvasTexture` (default flipY=true)
- * with the geometry's default full-range UVs, so the rasterised glyph canvas
- * shows upright.
+ * Text is drawn as one textured quad PER GLYPH sampled from a BITMAP FONT ATLAS
+ * (a single plain `THREE.Texture`, built once, flipY=false, same UV convention).
+ * There are ZERO `THREE.CanvasTexture`s in this path: the Webspace host snapshots
+ * (transferToImageBitmap) every CanvasTexture in the scene every frame, so a
+ * per-string text CanvasTexture could never reach 0% CPU. White glyphs are
+ * tinted to fillStyle via the quad material colour.
  */
 
 const Z_STEP = 0.0002;
@@ -127,33 +130,30 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	// UVs are per-quad). We advance an index each frame and hide the leftovers.
 	const rectPool = [];   // MeshBasicMaterial, no map (fillRect / strokeRect)
 	const imagePool = [];  // MeshBasicMaterial with an atlas/raster map (drawImage)
+	const glyphPool = [];  // MeshBasicMaterial with the font-atlas map (fillText)
 	let rectIndex = 0;
 	let imageIndex = 0;
+	let glyphIndex = 0;
 	let drawCounter = 0;
 
-	// Text texture cache: key -> { texture, width, ascent, descent, ... }.
-	const textCache = new Map();
-
-	// --- text meshes: STABLE binding to their cached CanvasTexture ---------
-	// The Webspace host re-publishes (transferToImageBitmap) a CanvasTexture
-	// EVERY time a material.map is (re)assigned to it. So text must NOT share the
-	// generic image pool (which reassigns map + needsUpdate per draw). Instead
-	// each text mesh is bound ONCE to a specific cached text texture and never
-	// touches material.map / material.needsUpdate again: only its transform and
-	// visibility change per frame. In a stable scene (the lobby) the same strings
-	// recur, bindings stay put, and NOTHING re-transfers after the first frame.
-	//   textMeshesByKey: key -> mesh[]  (one mesh per simultaneous occurrence)
-	//   allTextMeshes:   flat list for cheap hide-all at frame start
-	//   textUsage:       key -> occurrences used so far THIS frame
-	const textMeshesByKey = new Map();
-	const allTextMeshes = [];
-	const textUsage = new Map();
-
-	// Diagnostics: how many times a text mesh has been bound to a texture (only
-	// at mesh creation) and how many times an image mesh reassigned its map.
-	// Both must STOP growing after the first stable frame -> nothing re-publishes.
-	let textBindCount = 0;
+	// Diagnostics: map (re)assignment counts; must STOP growing after the first
+	// stable frame -> nothing re-binds. (No CanvasTexture exists in this path at
+	// all, so the host never re-snapshots anything.)
 	let imageMapAssignCount = 0;
+	let glyphMapAssignCount = 0;
+
+	// --- BITMAP FONT ATLAS ------------------------------------------------
+	// CRUCIAL: the Webspace host snapshots (transferToImageBitmap) EVERY
+	// CanvasTexture in the scene, EVERY frame. A per-string text CanvasTexture
+	// therefore can never reach 0% CPU. Instead we rasterise all needed glyphs
+	// ONCE into a single OffscreenCanvas, wrap it in a PLAIN THREE.Texture (NOT a
+	// CanvasTexture -> never re-snapshotted), and draw text as one textured quad
+	// per glyph (white glyphs tinted to fillStyle via the quad material colour).
+	// There are ZERO CanvasTextures in scene-graph mode.
+	const FONT_ATLAS_BASE_PX = 64;
+	const FONT_ATLAS_PAD = 2;
+	const FONT_ATLAS_WIDTH = 1024;
+	let fontAtlas = null; // { texture, texW, texH, glyphs: Map, basePx, missing }
 
 	function newQuadGeometry() {
 		// Unit plane centred at origin; we scale via mesh.scale.
@@ -190,32 +190,102 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		return mesh;
 	}
 
-	// Return a text mesh STABLY bound to `entry.texture` for the `occurrence`-th
-	// use of `key` this frame. Meshes are created lazily and, once created, keep
-	// their material.map forever (the texture is published exactly once). No
-	// material.map / material.needsUpdate write ever happens here after creation.
-	function acquireText(key, entry, occurrence) {
-		let bucket = textMeshesByKey.get(key);
-		if (!bucket) { bucket = []; textMeshesByKey.set(key, bucket); }
-		let mesh = bucket[occurrence];
+	function acquireGlyph() {
+		let mesh = glyphPool[glyphIndex];
 		if (!mesh) {
-			const geom = newQuadGeometry(); // default full UVs; never rewritten
-			const mat = new THREE.MeshBasicMaterial({
-				map: entry.texture,          // bound ONCE, at construction
-				transparent: true,
-				depthWrite: false,
-				side: THREE.DoubleSide,
-			});
+			const geom = newQuadGeometry();
+			const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
 			mesh = new THREE.Mesh(geom, mat);
 			mesh.frustumCulled = false;
-			mesh.__textKey = key;
-			bucket[occurrence] = mesh;
-			allTextMeshes.push(mesh);
+			glyphPool[glyphIndex] = mesh;
 			container.add(mesh);
-			textBindCount += 1; // one-time publish for this binding
 		}
+		glyphIndex += 1;
 		mesh.visible = true;
 		return mesh;
+	}
+
+	// Set material.opacity ONLY when it changed (avoid needless uniform churn).
+	function setOpacity(material, op) {
+		if (material.__op !== op) { material.opacity = op; material.__op = op; }
+	}
+	// Set material.color ONLY when it changed.
+	function setColor(material, color) {
+		const hex = color.getHex();
+		if (material.__colorHex !== hex) { material.color.copy(color); material.__colorHex = hex; }
+	}
+
+	// Build the glyph atlas once, using the CURRENT font stack (parsed off the
+	// first ctx.font seen). Covers printable ASCII 0x20..0x7E; unknown chars fall
+	// back to '?'. Records per glyph: atlas rect, pen offset, baseline offset and
+	// advance (all at FONT_ATLAS_BASE_PX; scaled to the live px at draw time).
+	function ensureFontAtlas(fontString) {
+		if (fontAtlas) return fontAtlas;
+		const stack = String(fontString || '').replace(/^\s*\d+(?:\.\d+)?px\s*/, '') || 'sans-serif';
+		const baseFont = `${FONT_ATLAS_BASE_PX}px ${stack}`;
+		scratchCtx.font = baseFont;
+		scratchCtx.textBaseline = 'alphabetic';
+		scratchCtx.textAlign = 'left';
+
+		const fm = scratchCtx.measureText('Mg');
+		const ascent = Math.ceil(fm.fontBoundingBoxAscent ?? fm.actualBoundingBoxAscent ?? FONT_ATLAS_BASE_PX * 0.85);
+		const descent = Math.ceil(fm.fontBoundingBoxDescent ?? fm.actualBoundingBoxDescent ?? FONT_ATLAS_BASE_PX * 0.25);
+		const baseY = ascent + FONT_ATLAS_PAD;                 // baseline row within a cell
+		const cellH = ascent + descent + FONT_ATLAS_PAD * 2;   // uniform cell height
+
+		// First pass: measure every glyph and lay it out on fixed-height shelves.
+		const records = [];
+		let penXShelf = 0;
+		let shelfY = 0;
+		for (let code = 0x20; code <= 0x7E; code += 1) {
+			const ch = String.fromCharCode(code);
+			const gm = scratchCtx.measureText(ch);
+			const adv = gm.width;
+			const ibl = Number.isFinite(gm.actualBoundingBoxLeft) ? gm.actualBoundingBoxLeft : 0;
+			const ibr = Number.isFinite(gm.actualBoundingBoxRight) ? gm.actualBoundingBoxRight : adv;
+			const penInCell = Math.ceil(Math.max(ibl, 0)) + FONT_ATLAS_PAD;
+			const cellW = penInCell + Math.ceil(Math.max(ibr, 0)) + FONT_ATLAS_PAD;
+			if (penXShelf + cellW > FONT_ATLAS_WIDTH) { penXShelf = 0; shelfY += cellH; }
+			records.push({ ch, ax: penXShelf, ay: shelfY, cw: cellW, ch2: cellH, penX: penInCell, baseY, adv, hasInk: /\S/.test(ch) });
+			penXShelf += cellW;
+		}
+		const atlasH = shelfY + cellH;
+
+		// Second pass: rasterise white-on-transparent into one OffscreenCanvas.
+		const atlasCanvas = makeScratchCanvas(FONT_ATLAS_WIDTH, atlasH);
+		const ac = atlasCanvas.getContext('2d');
+		ac.clearRect(0, 0, FONT_ATLAS_WIDTH, atlasH);
+		ac.font = baseFont;
+		ac.textBaseline = 'alphabetic';
+		ac.textAlign = 'left';
+		ac.fillStyle = '#ffffff';
+		const glyphs = new Map();
+		for (const r of records) {
+			if (r.hasInk) ac.fillText(r.ch, r.ax + r.penX, r.ay + r.baseY);
+			glyphs.set(r.ch, r);
+		}
+
+		// Wrap in a PLAIN Texture. Prefer an ImageBitmap source (no canvas
+		// reference at all); fall back to the canvas (still a plain Texture, which
+		// the host does NOT snapshot -- only CanvasTextures are snapshotted).
+		let source = atlasCanvas;
+		if (typeof atlasCanvas.transferToImageBitmap === 'function') {
+			source = atlasCanvas.transferToImageBitmap();
+		}
+		const texture = new THREE.Texture(source);
+		texture.flipY = false;
+		texture.colorSpace = THREE.SRGBColorSpace;
+		texture.minFilter = THREE.LinearFilter;
+		texture.magFilter = THREE.LinearFilter;
+		texture.generateMipmaps = false;
+		texture.needsUpdate = true; // uploaded ONCE; never touched again
+
+		fontAtlas = { texture, texW: FONT_ATLAS_WIDTH, texH: atlasH, glyphs, basePx: FONT_ATLAS_BASE_PX, missing: glyphs.get('?') };
+		return fontAtlas;
+	}
+
+	function glyphRecord(atlas, ch) {
+		return atlas.glyphs.get(ch) || atlas.missing;
 	}
 
 	// --- coordinate helpers ----------------------------------------------
@@ -277,45 +347,6 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		};
 	}
 
-	// --- text rasterisation ----------------------------------------------
-	function measureRaw(text, font) {
-		scratchCtx.font = font;
-		const m = scratchCtx.measureText(String(text));
-		const px = parseFontPx(font);
-		const ascent = (m.actualBoundingBoxAscent != null && Number.isFinite(m.actualBoundingBoxAscent))
-			? m.actualBoundingBoxAscent : px * 0.8;
-		const descent = (m.actualBoundingBoxDescent != null && Number.isFinite(m.actualBoundingBoxDescent))
-			? m.actualBoundingBoxDescent : px * 0.2;
-		return { width: m.width, ascent, descent };
-	}
-
-	function getTextTexture(text, font, fillStyle, precomputedKey) {
-		const key = precomputedKey || `${text}|${font}|${fillStyle}`;
-		let entry = textCache.get(key);
-		if (entry) return entry;
-		const { width, ascent, descent } = measureRaw(text, font);
-		const pad = 2;
-		const w = Math.max(1, Math.ceil(width) + pad * 2);
-		const h = Math.max(1, Math.ceil(ascent + descent) + pad * 2);
-		const canvas = makeScratchCanvas(w, h);
-		const c = canvas.getContext('2d');
-		c.clearRect(0, 0, w, h);
-		c.font = font;
-		c.textBaseline = 'alphabetic';
-		c.textAlign = 'left';
-		c.fillStyle = fillStyle;
-		c.fillText(String(text), pad, pad + ascent);
-		const texture = new THREE.CanvasTexture(canvas);
-		texture.colorSpace = THREE.SRGBColorSpace;
-		texture.minFilter = THREE.LinearFilter;
-		texture.magFilter = THREE.LinearFilter;
-		texture.generateMipmaps = false;
-		texture.needsUpdate = true;
-		entry = { texture, width, ascent, descent, padW: w, padH: h, pad };
-		textCache.set(key, entry);
-		return entry;
-	}
-
 	// --- the CanvasRenderingContext2D surface ----------------------------
 	const ctx = {
 		// state (plain writable props the renderer assigns to)
@@ -334,17 +365,14 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		beginFrame() {
 			rectIndex = 0;
 			imageIndex = 0;
+			glyphIndex = 0;
 			drawCounter = 0;
 			tf = [1, 0, 0, 1, 0, 0];
-			// Hide all text meshes; each is re-shown (transform only) as its string
-			// is drawn. Reset the per-key occurrence counters.
-			for (let i = 0; i < allTextMeshes.length; i += 1) allTextMeshes[i].visible = false;
-			textUsage.clear();
 		},
 		endFrame() {
 			for (let i = rectIndex; i < rectPool.length; i += 1) rectPool[i].visible = false;
 			for (let i = imageIndex; i < imagePool.length; i += 1) imagePool[i].visible = false;
-			// Text meshes left unused this frame are already hidden (beginFrame).
+			for (let i = glyphIndex; i < glyphPool.length; i += 1) glyphPool[i].visible = false;
 		},
 
 		// --- transform ----------------------------------------------------
@@ -392,9 +420,10 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			const mesh = acquireRect();
 			const { color, alpha } = parseColor(this.fillStyle);
 			// color/opacity are uniforms (no recompile); the rect pool never has a
-			// map, so NO material.map / material.needsUpdate write is needed.
-			mesh.material.color.copy(color);
-			mesh.material.opacity = this.globalAlpha * alpha;
+			// map, so NO material.map / material.needsUpdate write is needed. Only
+			// write colour/opacity when they change to avoid needless churn.
+			setColor(mesh.material, color);
+			setOpacity(mesh.material, this.globalAlpha * alpha);
 			placeQuad(mesh, dx + dw / 2, dy + dh / 2, dw, dh, drawCounter++);
 		},
 
@@ -414,8 +443,8 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			for (const [cx, cy, ew, eh] of edges) {
 				const p = tfPoint(cx, cy);
 				const mesh = acquireRect();
-				mesh.material.color.copy(color);
-				mesh.material.opacity = op;
+				setColor(mesh.material, color);
+				setOpacity(mesh.material, op);
 				placeQuad(mesh, p[0], p[1], ew, eh, drawCounter++);
 			}
 			void half;
@@ -489,7 +518,7 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 				mesh.material.needsUpdate = true;
 				imageMapAssignCount += 1;
 			}
-			mesh.material.opacity = this.globalAlpha;
+			setOpacity(mesh.material, this.globalAlpha);
 			// Rewrite the sub-region UVs only when they change (cheap 8-float guard).
 			const sig = `${region.sx},${region.sy},${region.sw},${region.sh},${texW},${texH}`;
 			if (mesh.__uvSig !== sig) {
@@ -499,34 +528,69 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			placeQuad(mesh, region.dx + region.dw / 2, region.dy + region.dh / 2, region.dw, region.dh, drawCounter++);
 		},
 
-		// --- text ---------------------------------------------------------
-		fillText(text, x, y /*, maxWidth (ignored, matches game.html) */) {
+		// --- text: one textured quad PER GLYPH from the bitmap font atlas -----
+		// (maxWidth arg ignored, matching game.html's own fillText usage.)
+		fillText(text, x, y) {
 			const str = String(text);
 			if (str.length === 0) return;
-			const key = `${str}|${this.font}|${this.fillStyle}`;
-			const entry = getTextTexture(str, this.font, this.fillStyle, key);
-			// The rasterised canvas is padded; its content box (glyph bounds) is
-			// [pad .. pad+width] x [pad .. pad+ascent+descent]. Canvas fillText
-			// anchors x=LEFT, y=BASELINE. So the padded canvas top-left in canvas
-			// pixel space sits at (x - pad, y - ascent - pad).
-			const topLeftX = x - entry.pad;
-			const topLeftY = y - entry.ascent - entry.pad;
-			const cx = topLeftX + entry.padW / 2;
-			const cy = topLeftY + entry.padH / 2;
-			const p = tfPoint(cx, cy);
-			// Stable, per-string mesh bound once to this text texture. Only the
-			// transform / opacity / visibility change here -- never material.map or
-			// material.needsUpdate -- so the CanvasTexture is published exactly once.
-			const occurrence = textUsage.get(key) || 0;
-			textUsage.set(key, occurrence + 1);
-			const mesh = acquireText(key, entry, occurrence);
-			mesh.material.opacity = this.globalAlpha;
-			placeQuad(mesh, p[0], p[1], entry.padW, entry.padH, drawCounter++);
+			const atlas = ensureFontAtlas(this.font);
+			const scale = parseFontPx(this.font) / atlas.basePx;
+			const { color, alpha } = parseColor(this.fillStyle);
+			const op = this.globalAlpha * alpha;
+			const rot = tfHasRotation();
+			let penX = x;
+			for (let i = 0; i < str.length; i += 1) {
+				const rec = glyphRecord(atlas, str[i]);
+				if (!rec) continue;
+				if (rec.hasInk) {
+					// Cell top-left in canvas pixels so the cell pen lands at (penX,y)
+					// on the alphabetic baseline (exactly like canvas fillText).
+					const cellLeft = penX - rec.penX * scale;
+					const cellTop = y - rec.baseY * scale;
+					const dw = rec.cw * scale;
+					const dh = rec.ch2 * scale;
+					let region;
+					if (!rot) {
+						const p = tfPoint(cellLeft, cellTop);
+						region = clipRect(p[0], p[1], dw, dh, rec.ax, rec.ay, rec.cw, rec.ch2);
+					} else {
+						const p = tfPoint(cellLeft + dw / 2, cellTop + dh / 2);
+						region = { dx: p[0] - dw / 2, dy: p[1] - dh / 2, dw, dh, sx: rec.ax, sy: rec.ay, sw: rec.cw, sh: rec.ch2 };
+					}
+					if (region) {
+						const mesh = acquireGlyph();
+						if (mesh.material.map !== atlas.texture) {
+							mesh.material.map = atlas.texture; // one-time bind (plain Texture)
+							mesh.material.needsUpdate = true;
+							glyphMapAssignCount += 1;
+						}
+						setColor(mesh.material, color); // white glyph * colour = fill colour
+						setOpacity(mesh.material, op);
+						const uvSig = `${region.sx},${region.sy},${region.sw},${region.sh}`;
+						if (mesh.__uvSig !== uvSig) {
+							writeRegionUV(mesh.geometry, region.sx, region.sy, region.sw, region.sh, atlas.texW, atlas.texH);
+							mesh.__uvSig = uvSig;
+						}
+						placeQuad(mesh, region.dx + region.dw / 2, region.dy + region.dh / 2, region.dw, region.dh, drawCounter++);
+					}
+				}
+				penX += rec.adv * scale;
+			}
 		},
 
+		// Sum of scaled glyph advances -- MUST match the fillText layout so
+		// drawTextCentered() centres correctly. The real scratch-ctx measureText is
+		// used ONLY when building the atlas metrics, never per frame.
 		measureText(text) {
-			scratchCtx.font = this.font;
-			return scratchCtx.measureText(String(text));
+			const atlas = ensureFontAtlas(this.font);
+			const scale = parseFontPx(this.font) / atlas.basePx;
+			const str = String(text);
+			let width = 0;
+			for (let i = 0; i < str.length; i += 1) {
+				const rec = glyphRecord(atlas, str[i]);
+				if (rec) width += rec.adv * scale;
+			}
+			return { width };
 		},
 
 		// --- ESCAPE HATCH / no-op ops (game/score only, degraded) ---------
@@ -550,37 +614,33 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	};
 
 	// Diagnostics helper for the harness / profiler.
-	ctx.__sceneGraphStats = () => {
-		let textVisible = 0;
-		for (let i = 0; i < allTextMeshes.length; i += 1) if (allTextMeshes[i].visible) textVisible += 1;
-		return {
-			rectQuads: rectIndex,
-			imageQuads: imageIndex,
-			textQuads: textVisible,
-			totalQuads: rectIndex + imageIndex + textVisible,
-			rectPool: rectPool.length,
-			imagePool: imagePool.length,
-			textMeshPool: allTextMeshes.length,
-			textCacheSize: textCache.size,
-			textBindCount,
-			imageMapAssignCount,
-			// version of each cached text CanvasTexture (increments only when
-			// needsUpdate is (re)set -> must be stable after creation).
-			textTextureVersions: Array.from(textCache.values(), (e) => e.texture.version),
-		};
-	};
+	ctx.__sceneGraphStats = () => ({
+		rectQuads: rectIndex,
+		imageQuads: imageIndex,
+		glyphQuads: glyphIndex,
+		totalQuads: rectIndex + imageIndex + glyphIndex,
+		rectPool: rectPool.length,
+		imagePool: imagePool.length,
+		glyphPool: glyphPool.length,
+		imageMapAssignCount,
+		glyphMapAssignCount,
+		fontAtlasBuilt: !!fontAtlas,
+		fontAtlasWidth: fontAtlas ? fontAtlas.texW : 0,
+		fontAtlasHeight: fontAtlas ? fontAtlas.texH : 0,
+		fontAtlasGlyphCount: fontAtlas ? fontAtlas.glyphs.size : 0,
+		// Proof: this path constructs ZERO CanvasTextures.
+		fontAtlasIsCanvasTexture: fontAtlas ? !!fontAtlas.texture.isCanvasTexture : false,
+	});
 
 	ctx.dispose = () => {
 		for (const mesh of rectPool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
 		for (const mesh of imagePool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
-		for (const mesh of allTextMeshes) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
-		for (const entry of textCache.values()) entry.texture.dispose();
+		for (const mesh of glyphPool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
+		if (fontAtlas) fontAtlas.texture.dispose();
 		rectPool.length = 0;
 		imagePool.length = 0;
-		allTextMeshes.length = 0;
-		textMeshesByKey.clear();
-		textUsage.clear();
-		textCache.clear();
+		glyphPool.length = 0;
+		fontAtlas = null;
 	};
 
 	return ctx;

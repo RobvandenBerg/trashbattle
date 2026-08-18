@@ -121,6 +121,27 @@ async function boot() {
   for (let i = 0; i < 6; i += 1) perFrame.push(window.__renderLobby());
   window.__stats = perFrame[perFrame.length - 1];
   window.__perFrame = perFrame;
+
+  // Proof there are ZERO CanvasTextures anywhere in the scene: traverse every
+  // material map (and every texture) reachable from the scene and count those
+  // whose isCanvasTexture is true. The host only snapshots CanvasTextures.
+  const seen = new Set();
+  let canvasTextureCount = 0;
+  let totalTextures = 0;
+  scene.traverse((obj) => {
+    const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
+    for (const mat of mats) {
+      for (const slot of ['map', 'alphaMap', 'emissiveMap']) {
+        const tex = mat[slot];
+        if (tex && !seen.has(tex)) {
+          seen.add(tex);
+          totalTextures += 1;
+          if (tex.isCanvasTexture) canvasTextureCount += 1;
+        }
+      }
+    }
+  });
+  window.__textureAudit = { canvasTextureCount, totalTextures };
   window.__ready = true;
 }
 
@@ -182,6 +203,7 @@ async function main() {
 
 	const stats = await page.evaluate(() => window.__stats);
 	const perFrame = await page.evaluate(() => window.__perFrame);
+	const audit = await page.evaluate(() => window.__textureAudit);
 	const outPath = path.join(OUT_DIR, 'lobby-scenegraph.png');
 	await (await page.$('#gl')).screenshot({ path: outPath });
 
@@ -190,29 +212,32 @@ async function main() {
 
 	console.log('Scene-graph lobby screenshot:', outPath);
 	console.log('Lobby frame quad stats:', JSON.stringify(stats));
+	console.log('Font atlas:',
+		`${stats.fontAtlasWidth}x${stats.fontAtlasHeight}px, ${stats.fontAtlasGlyphCount} glyphs,`,
+		`isCanvasTexture=${stats.fontAtlasIsCanvasTexture}`);
 
-	// --- publish-once verification ---------------------------------------
-	// After the scene stabilises (frame >= 2), the text-mesh bind count and the
-	// image map-assign count must NOT grow, and every cached text CanvasTexture
-	// version must stay constant -> the host never re-runs transferToImageBitmap.
+	// --- ZERO-CanvasTexture + stable-bind verification -------------------
 	const last = perFrame[perFrame.length - 1];
 	const prev = perFrame[perFrame.length - 2];
-	const stableBinds = last.textBindCount === prev.textBindCount;
-	const stableMaps = last.imageMapAssignCount === prev.imageMapAssignCount;
-	const versionsStable = JSON.stringify(last.textTextureVersions) === JSON.stringify(prev.textTextureVersions);
-	console.log('Per-frame textBindCount:', perFrame.map((f) => f.textBindCount).join(' '));
+	const stableImageMaps = last.imageMapAssignCount === prev.imageMapAssignCount;
+	const stableGlyphMaps = last.glyphMapAssignCount === prev.glyphMapAssignCount;
 	console.log('Per-frame imageMapAssignCount:', perFrame.map((f) => f.imageMapAssignCount).join(' '));
-	console.log('Per-frame text CanvasTexture versions (last):', JSON.stringify(last.textTextureVersions));
-	console.log('PUBLISH-ONCE:',
-		`textBinds stable=${stableBinds}`,
-		`imageMaps stable=${stableMaps}`,
-		`textTextureVersions stable=${versionsStable}`);
+	console.log('Per-frame glyphMapAssignCount:', perFrame.map((f) => f.glyphMapAssignCount).join(' '));
+	console.log(`Scene texture audit: ${audit.totalTextures} textures, ${audit.canvasTextureCount} CanvasTextures`);
+	console.log('ZERO-CANVASTEXTURE:',
+		`sceneCanvasTextures=${audit.canvasTextureCount}`,
+		`fontAtlasIsCanvasTexture=${stats.fontAtlasIsCanvasTexture}`,
+		`imageMaps stable=${stableImageMaps}`,
+		`glyphMaps stable=${stableGlyphMaps}`);
 	if (errors.length) {
 		console.log('Console/page errors:');
 		for (const e of errors) console.log('  ' + e);
 	}
-	if (!(stableBinds && stableMaps && versionsStable)) {
-		throw new Error('PUBLISH-ONCE VERIFICATION FAILED: text/image bindings still churn per frame');
+	if (audit.canvasTextureCount !== 0 || stats.fontAtlasIsCanvasTexture) {
+		throw new Error(`ZERO-CANVASTEXTURE VERIFICATION FAILED: ${audit.canvasTextureCount} CanvasTextures in scene`);
+	}
+	if (!(stableImageMaps && stableGlyphMaps)) {
+		throw new Error('STABILITY VERIFICATION FAILED: image/glyph map bindings still churn per frame');
 	}
 }
 
