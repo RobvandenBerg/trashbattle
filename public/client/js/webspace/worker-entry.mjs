@@ -259,28 +259,42 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 	// can see where the compute goes. Toggle with configuration.profile (default
 	// on in dev).
 	const perfNow = () => (globalThis.performance && globalThis.performance.now ? globalThis.performance.now() : Date.now());
-	const PROFILE_ENABLED = configuration.profile !== false && configuration.dev !== false;
+	// Explicit `profile:true` forces profiling on even with dev:false; otherwise
+	// it defaults on only in dev.
+	const PROFILE_ENABLED = configuration.profile === true
+		|| (configuration.profile !== false && configuration.dev !== false);
 	const PROFILE_INTERVAL_MS = Number.isFinite(configuration.profileIntervalMs) ? configuration.profileIntervalMs : 3000;
-	const prof = { frames: 0, em: 0, emMax: 0, render: 0, renderMax: 0, sync: 0, draw: 0, windowStart: perfNow() };
+	const newProf = () => ({ frames: 0, em: 0, emMax: 0, render: 0, sync: 0, syncMax: 0, draw: 0, drawMax: 0, over16: 0, over33: 0, worstTotal: 0, worstWhere: '', windowStart: perfNow() });
+	let prof = newProf();
 	function profileRecord(emMs, renderMs) {
+		const syncMs = renderProfile.syncMs || 0;
+		const drawMs = Math.max(0, renderMs - syncMs);
+		const total = emMs + renderMs;
 		prof.frames += 1;
 		prof.em += emMs; if (emMs > prof.emMax) prof.emMax = emMs;
-		prof.render += renderMs; if (renderMs > prof.renderMax) prof.renderMax = renderMs;
-		prof.sync += renderProfile.syncMs || 0;
-		prof.draw += Math.max(0, renderMs - (renderProfile.syncMs || 0));
+		prof.render += renderMs;
+		prof.sync += syncMs; if (syncMs > prof.syncMax) prof.syncMax = syncMs;
+		prof.draw += drawMs; if (drawMs > prof.drawMax) prof.drawMax = drawMs;
+		if (total > 16.7) prof.over16 += 1;
+		if (total > 33.3) prof.over33 += 1;
+		if (total > prof.worstTotal) {
+			prof.worstTotal = total;
+			// Attribute the worst frame to its dominant stage.
+			prof.worstWhere = emMs >= Math.max(syncMs, drawMs) ? 'EM' : (drawMs >= syncMs ? 'draw' : 'sync');
+		}
 		const nowMs = perfNow();
 		const elapsed = nowMs - prof.windowStart;
 		if (elapsed >= PROFILE_INTERVAL_MS && prof.frames > 0) {
 			const f = prof.frames;
 			const fps = (f / elapsed) * 1000;
 			console.log(
-				`[TrashBattle perf] ${f}f ${fps.toFixed(0)}fps/${(elapsed / 1000).toFixed(1)}s | `
-				+ `EM ${(prof.em / f).toFixed(2)}ms avg (max ${prof.emMax.toFixed(1)}) | `
-				+ `render ${(prof.render / f).toFixed(2)}ms avg (max ${prof.renderMax.toFixed(1)}) `
-				+ `[sync ${(prof.sync / f).toFixed(2)} + draw ${(prof.draw / f).toFixed(2)}] | phase ${renderProfile.phase}`,
+				`[TrashBattle perf] ${f}f ${fps.toFixed(0)}fps/${(elapsed / 1000).toFixed(1)}s phase=${renderProfile.phase} | `
+				+ `EM ${(prof.em / f).toFixed(2)}avg/${prof.emMax.toFixed(1)}max | `
+				+ `sync ${(prof.sync / f).toFixed(2)}avg/${prof.syncMax.toFixed(1)}max | `
+				+ `draw ${(prof.draw / f).toFixed(2)}avg/${prof.drawMax.toFixed(1)}max | `
+				+ `dropped ${prof.over16}(>16ms) ${prof.over33}(>33ms) | worst ${prof.worstTotal.toFixed(1)}ms in ${prof.worstWhere}`,
 			);
-			prof.frames = 0; prof.em = 0; prof.emMax = 0; prof.render = 0; prof.renderMax = 0; prof.sync = 0; prof.draw = 0;
-			prof.windowStart = nowMs;
+			prof = newProf();
 		}
 	}
 
@@ -411,6 +425,7 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 const packageConfiguration = globalThis.TRASH_BATTLE_CONFIGURATION || Object.freeze({
 	reviewWorld: true,
 	dev: true,
+	profile: true,
 	resourceBaseUrl: DEFAULT_RESOURCE_BASE_URL,
 });
 
