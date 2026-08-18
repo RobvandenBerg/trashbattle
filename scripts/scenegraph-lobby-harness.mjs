@@ -115,10 +115,12 @@ async function boot() {
     return host.ctx.__sceneGraphStats();
   };
 
-  // Two frames so first-frame state (startTime/lastState) settles.
-  window.__renderLobby();
-  const stats = window.__renderLobby();
-  window.__stats = stats;
+  // Render several frames. First-frame state (startTime/lastState) settles on
+  // frame 1; after the scene stabilises NOTHING should re-bind or re-publish.
+  const perFrame = [];
+  for (let i = 0; i < 6; i += 1) perFrame.push(window.__renderLobby());
+  window.__stats = perFrame[perFrame.length - 1];
+  window.__perFrame = perFrame;
   window.__ready = true;
 }
 
@@ -179,8 +181,8 @@ async function main() {
 	if (err) throw new Error('Harness boot failed: ' + err);
 
 	const stats = await page.evaluate(() => window.__stats);
+	const perFrame = await page.evaluate(() => window.__perFrame);
 	const outPath = path.join(OUT_DIR, 'lobby-scenegraph.png');
-	await page.$eval('#gl', () => {});
 	await (await page.$('#gl')).screenshot({ path: outPath });
 
 	await browser.close();
@@ -188,9 +190,29 @@ async function main() {
 
 	console.log('Scene-graph lobby screenshot:', outPath);
 	console.log('Lobby frame quad stats:', JSON.stringify(stats));
+
+	// --- publish-once verification ---------------------------------------
+	// After the scene stabilises (frame >= 2), the text-mesh bind count and the
+	// image map-assign count must NOT grow, and every cached text CanvasTexture
+	// version must stay constant -> the host never re-runs transferToImageBitmap.
+	const last = perFrame[perFrame.length - 1];
+	const prev = perFrame[perFrame.length - 2];
+	const stableBinds = last.textBindCount === prev.textBindCount;
+	const stableMaps = last.imageMapAssignCount === prev.imageMapAssignCount;
+	const versionsStable = JSON.stringify(last.textTextureVersions) === JSON.stringify(prev.textTextureVersions);
+	console.log('Per-frame textBindCount:', perFrame.map((f) => f.textBindCount).join(' '));
+	console.log('Per-frame imageMapAssignCount:', perFrame.map((f) => f.imageMapAssignCount).join(' '));
+	console.log('Per-frame text CanvasTexture versions (last):', JSON.stringify(last.textTextureVersions));
+	console.log('PUBLISH-ONCE:',
+		`textBinds stable=${stableBinds}`,
+		`imageMaps stable=${stableMaps}`,
+		`textTextureVersions stable=${versionsStable}`);
 	if (errors.length) {
 		console.log('Console/page errors:');
 		for (const e of errors) console.log('  ' + e);
+	}
+	if (!(stableBinds && stableMaps && versionsStable)) {
+		throw new Error('PUBLISH-ONCE VERIFICATION FAILED: text/image bindings still churn per frame');
 	}
 }
 

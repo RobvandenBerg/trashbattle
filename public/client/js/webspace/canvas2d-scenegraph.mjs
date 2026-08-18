@@ -126,13 +126,34 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	// Each pooled mesh owns its OWN geometry + material (so colour / opacity /
 	// UVs are per-quad). We advance an index each frame and hide the leftovers.
 	const rectPool = [];   // MeshBasicMaterial, no map (fillRect / strokeRect)
-	const imagePool = [];  // MeshBasicMaterial with a map (drawImage / fillText)
+	const imagePool = [];  // MeshBasicMaterial with an atlas/raster map (drawImage)
 	let rectIndex = 0;
 	let imageIndex = 0;
 	let drawCounter = 0;
 
-	// Text texture cache: key -> { texture, width, ascent, descent }.
+	// Text texture cache: key -> { texture, width, ascent, descent, ... }.
 	const textCache = new Map();
+
+	// --- text meshes: STABLE binding to their cached CanvasTexture ---------
+	// The Webspace host re-publishes (transferToImageBitmap) a CanvasTexture
+	// EVERY time a material.map is (re)assigned to it. So text must NOT share the
+	// generic image pool (which reassigns map + needsUpdate per draw). Instead
+	// each text mesh is bound ONCE to a specific cached text texture and never
+	// touches material.map / material.needsUpdate again: only its transform and
+	// visibility change per frame. In a stable scene (the lobby) the same strings
+	// recur, bindings stay put, and NOTHING re-transfers after the first frame.
+	//   textMeshesByKey: key -> mesh[]  (one mesh per simultaneous occurrence)
+	//   allTextMeshes:   flat list for cheap hide-all at frame start
+	//   textUsage:       key -> occurrences used so far THIS frame
+	const textMeshesByKey = new Map();
+	const allTextMeshes = [];
+	const textUsage = new Map();
+
+	// Diagnostics: how many times a text mesh has been bound to a texture (only
+	// at mesh creation) and how many times an image mesh reassigned its map.
+	// Both must STOP growing after the first stable frame -> nothing re-publishes.
+	let textBindCount = 0;
+	let imageMapAssignCount = 0;
 
 	function newQuadGeometry() {
 		// Unit plane centred at origin; we scale via mesh.scale.
@@ -165,6 +186,34 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			container.add(mesh);
 		}
 		imageIndex += 1;
+		mesh.visible = true;
+		return mesh;
+	}
+
+	// Return a text mesh STABLY bound to `entry.texture` for the `occurrence`-th
+	// use of `key` this frame. Meshes are created lazily and, once created, keep
+	// their material.map forever (the texture is published exactly once). No
+	// material.map / material.needsUpdate write ever happens here after creation.
+	function acquireText(key, entry, occurrence) {
+		let bucket = textMeshesByKey.get(key);
+		if (!bucket) { bucket = []; textMeshesByKey.set(key, bucket); }
+		let mesh = bucket[occurrence];
+		if (!mesh) {
+			const geom = newQuadGeometry(); // default full UVs; never rewritten
+			const mat = new THREE.MeshBasicMaterial({
+				map: entry.texture,          // bound ONCE, at construction
+				transparent: true,
+				depthWrite: false,
+				side: THREE.DoubleSide,
+			});
+			mesh = new THREE.Mesh(geom, mat);
+			mesh.frustumCulled = false;
+			mesh.__textKey = key;
+			bucket[occurrence] = mesh;
+			allTextMeshes.push(mesh);
+			container.add(mesh);
+			textBindCount += 1; // one-time publish for this binding
+		}
 		mesh.visible = true;
 		return mesh;
 	}
@@ -207,15 +256,6 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		uv.needsUpdate = true;
 	}
 
-	function writeFullUV(geom) {
-		const uv = geom.attributes.uv;
-		uv.setXY(0, 0, 1);
-		uv.setXY(1, 1, 1);
-		uv.setXY(2, 0, 0);
-		uv.setXY(3, 1, 0);
-		uv.needsUpdate = true;
-	}
-
 	// Clip a dest rect to the canvas AND proportionally clip the source region.
 	// Returns null when fully outside. Only used for image / fillRect so the
 	// scrolling background does not bleed outside the pane.
@@ -249,8 +289,8 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		return { width: m.width, ascent, descent };
 	}
 
-	function getTextTexture(text, font, fillStyle) {
-		const key = `${text}|${font}|${fillStyle}`;
+	function getTextTexture(text, font, fillStyle, precomputedKey) {
+		const key = precomputedKey || `${text}|${font}|${fillStyle}`;
 		let entry = textCache.get(key);
 		if (entry) return entry;
 		const { width, ascent, descent } = measureRaw(text, font);
@@ -296,10 +336,15 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			imageIndex = 0;
 			drawCounter = 0;
 			tf = [1, 0, 0, 1, 0, 0];
+			// Hide all text meshes; each is re-shown (transform only) as its string
+			// is drawn. Reset the per-key occurrence counters.
+			for (let i = 0; i < allTextMeshes.length; i += 1) allTextMeshes[i].visible = false;
+			textUsage.clear();
 		},
 		endFrame() {
 			for (let i = rectIndex; i < rectPool.length; i += 1) rectPool[i].visible = false;
 			for (let i = imageIndex; i < imagePool.length; i += 1) imagePool[i].visible = false;
+			// Text meshes left unused this frame are already hidden (beginFrame).
 		},
 
 		// --- transform ----------------------------------------------------
@@ -346,11 +391,10 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			}
 			const mesh = acquireRect();
 			const { color, alpha } = parseColor(this.fillStyle);
-			mesh.material.map = null;
+			// color/opacity are uniforms (no recompile); the rect pool never has a
+			// map, so NO material.map / material.needsUpdate write is needed.
 			mesh.material.color.copy(color);
 			mesh.material.opacity = this.globalAlpha * alpha;
-			mesh.material.needsUpdate = true;
-			writeFullUV(mesh.geometry);
 			placeQuad(mesh, dx + dw / 2, dy + dh / 2, dw, dh, drawCounter++);
 		},
 
@@ -370,11 +414,8 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			for (const [cx, cy, ew, eh] of edges) {
 				const p = tfPoint(cx, cy);
 				const mesh = acquireRect();
-				mesh.material.map = null;
 				mesh.material.color.copy(color);
 				mesh.material.opacity = op;
-				mesh.material.needsUpdate = true;
-				writeFullUV(mesh.geometry);
 				placeQuad(mesh, p[0], p[1], ew, eh, drawCounter++);
 			}
 			void half;
@@ -439,11 +480,22 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			}
 
 			const mesh = acquireImage();
-			mesh.material.map = handle.texture;
-			mesh.material.color.set(0xffffff);
+			// Only (re)assign the map when it actually changes. In a stable scene
+			// the same pool slot draws the same texture each frame, so this fires
+			// once and never re-publishes. (Atlas/raster are plain Textures anyway,
+			// but this also avoids needless shader recompiles.)
+			if (mesh.material.map !== handle.texture) {
+				mesh.material.map = handle.texture;
+				mesh.material.needsUpdate = true;
+				imageMapAssignCount += 1;
+			}
 			mesh.material.opacity = this.globalAlpha;
-			mesh.material.needsUpdate = true;
-			writeRegionUV(mesh.geometry, region.sx, region.sy, region.sw, region.sh, texW, texH);
+			// Rewrite the sub-region UVs only when they change (cheap 8-float guard).
+			const sig = `${region.sx},${region.sy},${region.sw},${region.sh},${texW},${texH}`;
+			if (mesh.__uvSig !== sig) {
+				writeRegionUV(mesh.geometry, region.sx, region.sy, region.sw, region.sh, texW, texH);
+				mesh.__uvSig = sig;
+			}
 			placeQuad(mesh, region.dx + region.dw / 2, region.dy + region.dh / 2, region.dw, region.dh, drawCounter++);
 		},
 
@@ -451,7 +503,8 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		fillText(text, x, y /*, maxWidth (ignored, matches game.html) */) {
 			const str = String(text);
 			if (str.length === 0) return;
-			const entry = getTextTexture(str, this.font, this.fillStyle);
+			const key = `${str}|${this.font}|${this.fillStyle}`;
+			const entry = getTextTexture(str, this.font, this.fillStyle, key);
 			// The rasterised canvas is padded; its content box (glyph bounds) is
 			// [pad .. pad+width] x [pad .. pad+ascent+descent]. Canvas fillText
 			// anchors x=LEFT, y=BASELINE. So the padded canvas top-left in canvas
@@ -461,12 +514,13 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			const cx = topLeftX + entry.padW / 2;
 			const cy = topLeftY + entry.padH / 2;
 			const p = tfPoint(cx, cy);
-			const mesh = acquireImage();
-			mesh.material.map = entry.texture;
-			mesh.material.color.set(0xffffff);
+			// Stable, per-string mesh bound once to this text texture. Only the
+			// transform / opacity / visibility change here -- never material.map or
+			// material.needsUpdate -- so the CanvasTexture is published exactly once.
+			const occurrence = textUsage.get(key) || 0;
+			textUsage.set(key, occurrence + 1);
+			const mesh = acquireText(key, entry, occurrence);
 			mesh.material.opacity = this.globalAlpha;
-			mesh.material.needsUpdate = true;
-			writeFullUV(mesh.geometry);
 			placeQuad(mesh, p[0], p[1], entry.padW, entry.padH, drawCounter++);
 		},
 
@@ -496,21 +550,36 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	};
 
 	// Diagnostics helper for the harness / profiler.
-	ctx.__sceneGraphStats = () => ({
-		rectQuads: rectIndex,
-		imageQuads: imageIndex,
-		totalQuads: rectIndex + imageIndex,
-		rectPool: rectPool.length,
-		imagePool: imagePool.length,
-		textCacheSize: textCache.size,
-	});
+	ctx.__sceneGraphStats = () => {
+		let textVisible = 0;
+		for (let i = 0; i < allTextMeshes.length; i += 1) if (allTextMeshes[i].visible) textVisible += 1;
+		return {
+			rectQuads: rectIndex,
+			imageQuads: imageIndex,
+			textQuads: textVisible,
+			totalQuads: rectIndex + imageIndex + textVisible,
+			rectPool: rectPool.length,
+			imagePool: imagePool.length,
+			textMeshPool: allTextMeshes.length,
+			textCacheSize: textCache.size,
+			textBindCount,
+			imageMapAssignCount,
+			// version of each cached text CanvasTexture (increments only when
+			// needsUpdate is (re)set -> must be stable after creation).
+			textTextureVersions: Array.from(textCache.values(), (e) => e.texture.version),
+		};
+	};
 
 	ctx.dispose = () => {
 		for (const mesh of rectPool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
 		for (const mesh of imagePool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
+		for (const mesh of allTextMeshes) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
 		for (const entry of textCache.values()) entry.texture.dispose();
 		rectPool.length = 0;
 		imagePool.length = 0;
+		allTextMeshes.length = 0;
+		textMeshesByKey.clear();
+		textUsage.clear();
 		textCache.clear();
 	};
 
