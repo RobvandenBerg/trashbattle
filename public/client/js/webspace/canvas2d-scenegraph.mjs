@@ -670,6 +670,20 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		};
 	};
 
+	// Pre-warm a texture: add a hidden, degenerate mesh bound to it so the host
+	// publishes the CanvasTexture EARLY (at container-populate time) rather than
+	// the first frame the texture is actually drawn. (The font atlas publishes
+	// fine because it is used on the loading screen; image textures are first used
+	// only in the lobby, and appear to miss host publication otherwise.)
+	ctx.prewarm = (texture) => {
+		if (!texture) return;
+		const mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+		const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.001, 0.001), mat);
+		mesh.name = 'tb-prewarm';
+		mesh.visible = false;
+		container.add(mesh);
+	};
+
 	ctx.dispose = () => {
 		for (const mesh of rectPool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
 		for (const mesh of allImageMeshes) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }

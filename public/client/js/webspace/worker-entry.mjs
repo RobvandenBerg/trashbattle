@@ -325,6 +325,7 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 			return null;
 		});
 
+
 	// --- profiler: splits each frame into EM (sim/rollback/mirror) vs render
 	// (model sync vs canvas draw), logged to the console every few seconds so we
 	// can see where the compute goes. Toggle with configuration.profile (default
