@@ -35,7 +35,6 @@ export const TRASH_BATTLE_INPUT_DELAY_TICKS = 1;
 // 1 = every tick (per-tick allocation). Raising it makes steady-state gameplay
 // cheaper at the cost of a coarser rollback anchor. Left at 1 (no behavior change)
 // pending a gameplay-state profile + Rob's tuning call.
-export const TRASH_BATTLE_SNAPSHOT_INTERVAL = 1;
 
 /** Copied from breakout-em.js createBreakoutLifecycleClock (renamed). */
 export function createTrashBattleLifecycleClock({ now = () => performance.now() } = {}) {
@@ -158,11 +157,11 @@ export function createTrashBattleEmRuntime({
 		runtimeMode: 'time-sliced',
 		tickMs: TRASH_BATTLE_TICK_MS,
 		maxParticipants: TRASH_BATTLE_MAX_PARTICIPANTS,
-		// PROFILING EXPERIMENT: default snapshotInterval=1 clones+hashes the full
-		// game state every tick (rollback anchor) -> per-tick allocation/GC. Raise
-		// the save grid so steady state is cheaper; a rollback re-sims from a
-		// coarser anchor (fine for a casual 4p game).
-		snapshotInterval: TRASH_BATTLE_SNAPSHOT_INTERVAL,
+		// NOTE: the deployed EM 0.4 release facade REJECTS `snapshotInterval` as a
+		// top-level option (EM_PERF_FACADE_UNKNOWN_OPTION) -> createSession throws
+		// -> EM never connects -> the world is stuck on the loading screen. Do NOT
+		// pass it here. (If a save-grid tune is ever wanted, it must go through a
+		// facade-supported path, verified against the deployed release.)
 		advanced: { clock: lifecycleClock, engine: { inputDelay: TRASH_BATTLE_INPUT_DELAY_TICKS } },
 		dev,
 	});
