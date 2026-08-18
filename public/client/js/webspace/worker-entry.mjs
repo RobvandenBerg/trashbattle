@@ -511,10 +511,20 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 	});
 }
 
+// renderMode is baked in at build time via `__TRASH_BATTLE_RENDER_MODE__`
+// (default 'canvas'). A WORLD entry auto-boots with THIS default; a world
+// manifest's objects[].configuration only reaches PLACED objects, not the
+// world's own entry, so the scene-graph showcase world needs its own bundle
+// built with the 'scenegraph' define.
+const DEFAULT_RENDER_MODE = typeof __TRASH_BATTLE_RENDER_MODE__ === 'string'
+	? __TRASH_BATTLE_RENDER_MODE__
+	: 'canvas';
+
 const packageConfiguration = globalThis.TRASH_BATTLE_CONFIGURATION || Object.freeze({
 	reviewWorld: true,
 	dev: true,
 	profile: true,
+	renderMode: DEFAULT_RENDER_MODE,
 	resourceBaseUrl: DEFAULT_RESOURCE_BASE_URL,
 });
 
