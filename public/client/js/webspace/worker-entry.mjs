@@ -22,6 +22,8 @@ import { pointerActivate, pointerMove, handleKey } from '../trash-battle-input.m
 import { createWorkerImageCache } from './worker-image-cache.mjs';
 import { createWorkerInputController } from './worker-input-controller.mjs';
 import { createWorkerRenderHost } from './worker-render-host.mjs';
+import { createSceneGraphImageCache } from './scenegraph-image-cache.mjs';
+import { createSceneGraphRenderHost } from './scenegraph-render-host.mjs';
 import { createTrashBattleEmRuntime, EASY_MULTIPLAYER_V04_ENTRY } from './trash-battle-em.mjs';
 
 export const TRASH_BATTLE_PACKAGE_ID = 'com.3dsplaza.trash-battle';
@@ -35,6 +37,11 @@ const SCREEN_INTERACTION_ID = 'Trash Battle Screen';
 // Game area aspect is 2730:2048 (~4:3). The draw surface carries that aspect.
 const SCREEN_WIDTH = 1024;
 const SCREEN_HEIGHT = 768;
+// Pane placement in world units (shared by the canvas-texture pane AND the
+// scene-graph container so both variants occupy the exact same footprint).
+const SCREEN_WORLD_WIDTH = 5.0;
+const SCREEN_WORLD_HEIGHT = SCREEN_WORLD_WIDTH * SCREEN_HEIGHT / SCREEN_WIDTH;
+const SCREEN_POSITION = Object.freeze([0, 2.3, -6]);
 // IMPORTANT: `import.meta.url` is NOT reliable in the Webspace content worker
 // (es-module-shims leaves it undefined, and `new URL('./', undefined)` throws
 // "Invalid URL" at module eval, killing the worker before it can render). So the
@@ -137,11 +144,11 @@ function createCanvasScreen(scope) {
 	texture.needsUpdate = true;
 	const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
 	material.userData = { webspaceCanvasTextureColorSpace: 'srgb' };
-	const worldWidth = 5.0;
-	const worldHeight = worldWidth * SCREEN_HEIGHT / SCREEN_WIDTH;
+	const worldWidth = SCREEN_WORLD_WIDTH;
+	const worldHeight = SCREEN_WORLD_HEIGHT;
 	const mesh = new THREE.Mesh(new THREE.PlaneGeometry(worldWidth, worldHeight), material);
 	mesh.name = 'trash-battle-screen';
-	mesh.position.set(0, 2.3, -6);
+	mesh.position.set(SCREEN_POSITION[0], SCREEN_POSITION[1], SCREEN_POSITION[2]);
 	mesh.userData = {
 		webspaceInteractive: true,
 		webspacePointerCapture: true,
@@ -155,7 +162,45 @@ function createCanvasScreen(scope) {
 	);
 	frame.name = 'trash-battle-screen-frame';
 	frame.position.set(0, 2.3, -6.12);
-	return { canvas, ctx, texture, material, mesh, frame };
+	return { mode: 'canvas', canvas, ctx, texture, material, mesh, frame };
+}
+
+/**
+ * Scene-graph screen: a THREE.Group placed at the SAME transform the canvas
+ * pane used, into which the scene-graph 2D context emits its quads. There is no
+ * CanvasTexture and no per-frame whole-canvas upload. A single INVISIBLE
+ * interactive quad (identical geometry/orientation/userData to the canvas pane)
+ * covers the container so pointer/keyboard hit-testing maps uv->pixel exactly as
+ * the canvas path does. The dark frame Box is kept for visual parity.
+ */
+function createSceneGraphScreen() {
+	const worldWidth = SCREEN_WORLD_WIDTH;
+	const worldHeight = SCREEN_WORLD_HEIGHT;
+	const container = new THREE.Group();
+	container.name = 'trash-battle-screen-scenegraph';
+	container.position.set(SCREEN_POSITION[0], SCREEN_POSITION[1], SCREEN_POSITION[2]);
+
+	// Invisible interactive quad: same PlaneGeometry footprint as the canvas
+	// pane, so the host's raycast uv->pixel convention is unchanged.
+	const interactiveMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+	const interactive = new THREE.Mesh(new THREE.PlaneGeometry(worldWidth, worldHeight), interactiveMaterial);
+	interactive.name = 'trash-battle-screen-interactive';
+	interactive.position.set(SCREEN_POSITION[0], SCREEN_POSITION[1], SCREEN_POSITION[2] - 0.001);
+	interactive.renderOrder = -1;
+	interactive.userData = {
+		webspaceInteractive: true,
+		webspacePointerCapture: true,
+		webspaceKeyboardInput: true,
+		interactionId: SCREEN_INTERACTION_ID,
+	};
+
+	const frame = new THREE.Mesh(
+		new THREE.BoxGeometry(worldWidth + 0.3, worldHeight + 0.3, 0.18),
+		new THREE.MeshStandardMaterial({ color: 0x20242b, metalness: 0.35, roughness: 0.42 }),
+	);
+	frame.name = 'trash-battle-screen-frame';
+	frame.position.set(0, 2.3, -6.12);
+	return { mode: 'scenegraph', container, interactive, frame, worldWidth, worldHeight };
 }
 
 function createScreens({ scope, configuration }) {
@@ -174,6 +219,11 @@ function createScreens({ scope, configuration }) {
 		light.position.set(-3, 7, 6);
 		scene.add(light);
 	}
+	if (configuration.renderMode === 'scenegraph') {
+		const screen = createSceneGraphScreen();
+		scene.add(screen.frame, screen.container, screen.interactive);
+		return { scene, screen };
+	}
 	const screen = createCanvasScreen(scope);
 	scene.add(screen.frame, screen.mesh);
 	return { scene, screen };
@@ -188,13 +238,21 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 		globalThis.window = scope.window || scope;
 	}
 
+	const sceneGraphMode = configuration.renderMode === 'scenegraph';
 	const display = createScreens({ scope, configuration });
 	const resourceBaseUrl = configuration.resourceBaseUrl || DEFAULT_RESOURCE_BASE_URL;
-	const imageCache = createWorkerImageCache({
-		baseUrl: resourceBaseUrl,
-		bundledAssets: BUNDLED_ASSETS,
-		bundledManifest: BUNDLED_SPRITE_MANIFEST,
-	});
+	const imageCache = sceneGraphMode
+		? createSceneGraphImageCache({
+			THREE,
+			baseUrl: resourceBaseUrl,
+			bundledAssets: BUNDLED_ASSETS,
+			bundledManifest: BUNDLED_SPRITE_MANIFEST,
+		})
+		: createWorkerImageCache({
+			baseUrl: resourceBaseUrl,
+			bundledAssets: BUNDLED_ASSETS,
+			bundledManifest: BUNDLED_SPRITE_MANIFEST,
+		});
 	const inputController = createWorkerInputController();
 	const bridge = createTrashBattleSceneDataBridge(scope);
 
@@ -218,14 +276,27 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 		pump: () => (runtime ? runtime.pump() : Promise.resolve(null)),
 	});
 
-	const host = createWorkerRenderHost({
-		ctx: display.screen.ctx,
-		canvasWidth: SCREEN_WIDTH,
-		canvasHeight: SCREEN_HEIGHT,
-		imageCache,
-		runtime: runtimeProxy,
-		inputController,
-	});
+	const host = sceneGraphMode
+		? createSceneGraphRenderHost({
+			THREE,
+			scene: display.scene,
+			container: display.screen.container,
+			canvasWidth: SCREEN_WIDTH,
+			canvasHeight: SCREEN_HEIGHT,
+			worldWidth: SCREEN_WORLD_WIDTH,
+			worldHeight: SCREEN_WORLD_HEIGHT,
+			imageCache,
+			runtime: runtimeProxy,
+			inputController,
+		})
+		: createWorkerRenderHost({
+			ctx: display.screen.ctx,
+			canvasWidth: SCREEN_WIDTH,
+			canvasHeight: SCREEN_HEIGHT,
+			imageCache,
+			runtime: runtimeProxy,
+			inputController,
+		});
 
 	const connectRuntime = Promise.all([
 		import(EASY_MULTIPLAYER_V04_ENTRY),
@@ -306,8 +377,16 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 			.then(() => {
 				if (destroyed) return false;
 				const tAfterPump = PROFILE_ENABLED ? perfNow() : 0;
-				renderFrame(host, host.now());
-				display.screen.texture.needsUpdate = true;
+				if (sceneGraphMode) {
+					// No CanvasTexture: reset the draw counter, emit quads, then hide
+					// any pooled quads left over from a busier previous frame.
+					host.beginFrame();
+					renderFrame(host, host.now());
+					host.endFrame();
+				} else {
+					renderFrame(host, host.now());
+					display.screen.texture.needsUpdate = true;
+				}
 				if (PROFILE_ENABLED) profileRecord(tAfterPump - tStart, perfNow() - tAfterPump);
 				return true;
 			})
@@ -382,12 +461,22 @@ export function bootTrashBattleObject({ scope = globalThis, configuration = scop
 		if (destroyed) return false;
 		destroyed = true;
 		const disconnected = runtime?.disconnect() || Promise.resolve(true);
-		display.scene.remove(display.screen.mesh, display.screen.frame);
-		display.screen.mesh.geometry.dispose();
-		display.screen.material.dispose();
-		display.screen.texture.dispose();
-		display.screen.frame.geometry.dispose();
-		display.screen.frame.material.dispose();
+		if (sceneGraphMode) {
+			display.scene.remove(display.screen.container, display.screen.interactive, display.screen.frame);
+			host.ctx.dispose?.();
+			display.screen.interactive.geometry.dispose();
+			display.screen.interactive.material.dispose();
+			display.screen.frame.geometry.dispose();
+			display.screen.frame.material.dispose();
+			imageCache.dispose?.();
+		} else {
+			display.scene.remove(display.screen.mesh, display.screen.frame);
+			display.screen.mesh.geometry.dispose();
+			display.screen.material.dispose();
+			display.screen.texture.dispose();
+			display.screen.frame.geometry.dispose();
+			display.screen.frame.material.dispose();
+		}
 		if (scope.animate === animate) scope.animate = previousAnimate;
 		if (scope.ReceiveInteraction === receiveInteraction) scope.ReceiveInteraction = previousReceiveInteraction;
 		if (scope.GetSceneDataToSend === bridge.send) scope.GetSceneDataToSend = previousGetSceneDataToSend;
