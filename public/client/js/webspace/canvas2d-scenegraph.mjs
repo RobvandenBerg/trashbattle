@@ -149,17 +149,31 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	let rectIndex = 0;
 	let drawCounter = 0;
 
-	// Image meshes bucketed by their bound texture (atlas / lobby.png /
-	// background2.png / profile / fallback). imageUsage counts occurrences per
-	// texture THIS frame; allImageMeshes is the flat hide-all list.
-	const imageMeshesByTex = new Map(); // texture -> mesh[]
+	// Image meshes bucketed by CONTENT KEY. For atlas SPRITES the key is
+	// texture+source-region+dest-size, so each mesh always draws the same sprite
+	// frame at the same size -> its UV and scale are set once and never mutated,
+	// only its position moves (same rationale as glyphs: the host can lag a scale
+	// change on a reused mesh, cramming/warping the sprite). For plain backgrounds
+	// (no frames) the key stays texture-only so a continuously-scrolling background
+	// does not spawn an unbounded number of meshes. imageUsage counts occurrences
+	// per key THIS frame; allImageMeshes is the flat hide-all list.
+	const imageMeshesByTex = new Map(); // key -> mesh[]
 	const allImageMeshes = [];
-	const imageUsage = new Map();       // texture -> occurrences used this frame
+	const imageUsage = new Map();       // key -> occurrences used this frame
 
-	// Glyph meshes: all bound to the single font-atlas texture, so a flat index
-	// pool suffices -- but each is still created WITH map bound at construction.
-	const glyphPool = [];
-	let glyphIndex = 0;
+	// Glyph meshes bucketed by GLYPH KEY (character + pixel size), NOT a flat draw
+	// order index. This is critical for the Webspace host: a flat pool reuses one
+	// mesh for different letters across frames, mutating its UV (sub-region) AND its
+	// scale (glyph width) every reuse. The host propagates those two changes on
+	// DIFFERENT paths (geometry-attribute vs transform), and on reuse the UV update
+	// lands while the scale update can lag, so a letter renders at the wrong width
+	// and the text crams together. Keying by (char,size) means a given mesh ALWAYS
+	// draws the same glyph: its UV and scale are set once at creation and never
+	// change again, so only its POSITION (the reliable transform path) varies. occ
+	// counts simultaneous uses of the same glyph in one frame.
+	const glyphMeshesByKey = new Map(); // key -> mesh[]
+	const allGlyphMeshes = [];
+	const glyphUsage = new Map();        // key -> occurrences used this frame
 
 	// Diagnostics: how many textured meshes were created (== one-time map binds).
 	// Must STOP growing after the first stable frame -> nothing re-binds, and the
@@ -179,8 +193,27 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	let fontAtlas = null; // { texture, texW, texH, glyphs: Map, basePx, missing }
 
 	function newQuadGeometry() {
-		// Unit plane centred at origin; we scale via mesh.scale.
-		return new THREE.PlaneGeometry(1, 1, 1, 1);
+		// Unit quad centred at origin (we scale via mesh.scale). We build this as an
+		// explicit BufferGeometry rather than THREE.PlaneGeometry ON PURPOSE: the
+		// Webspace host serializes the worker scene with Object3D.toJSON and rebuilds
+		// it with ObjectLoader on the main thread. PlaneGeometry round-trips
+		// PARAMETRICALLY (type + width/height params), so ObjectLoader regenerates it
+		// with DEFAULT 0..1 UVs and DISCARDS any runtime `attributes.uv` edits -- which
+		// is exactly how this shim selects sprite frames / glyph regions. A raw
+		// BufferGeometry serializes its actual position/uv arrays, so the sub-region
+		// UVs survive to the host. Vertex order matches PlaneGeometry(1,1,1,1)
+		// (0=TL,1=TR,2=BL,3=BR) so writeRegionUV()/setXY indices stay correct.
+		const geom = new THREE.BufferGeometry();
+		const position = new Float32Array([
+			-0.5, 0.5, 0,   0.5, 0.5, 0,   -0.5, -0.5, 0,   0.5, -0.5, 0,
+		]);
+		const uv = new Float32Array([0, 1, 1, 1, 0, 0, 1, 0]);
+		const normal = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+		geom.setAttribute('position', new THREE.BufferAttribute(position, 3));
+		geom.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+		geom.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+		geom.setIndex([0, 2, 1, 2, 3, 1]);
+		return geom;
 	}
 
 	function acquireRect() {
@@ -198,14 +231,14 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		return mesh;
 	}
 
-	// Image mesh STABLY bound to `texture` for the `occurrence`-th use of that
-	// texture this frame. Created WITH material.map = texture so the host's
-	// creation snapshot publishes it; map is never reassigned afterwards.
-	function acquireImage(texture) {
-		const occ = imageUsage.get(texture) || 0;
-		imageUsage.set(texture, occ + 1);
-		let bucket = imageMeshesByTex.get(texture);
-		if (!bucket) { bucket = []; imageMeshesByTex.set(texture, bucket); }
+	// Image mesh STABLY bound to `texture` for the `occ`-th use of content `key`
+	// this frame. Created WITH material.map = texture so the host's creation
+	// snapshot publishes it; map is never reassigned afterwards.
+	function acquireImage(texture, key) {
+		const occ = imageUsage.get(key) || 0;
+		imageUsage.set(key, occ + 1);
+		let bucket = imageMeshesByTex.get(key);
+		if (!bucket) { bucket = []; imageMeshesByTex.set(key, bucket); }
 		let mesh = bucket[occ];
 		if (!mesh) {
 			const geom = newQuadGeometry();
@@ -221,20 +254,38 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		return mesh;
 	}
 
-	// Glyph mesh bound at creation to the font-atlas `texture` (all glyphs share
-	// the one atlas, so a flat index pool is correct).
-	function acquireGlyph(texture) {
-		let mesh = glyphPool[glyphIndex];
+	// Glyph mesh for the `occ`-th simultaneous use of glyph `key` this frame, bound
+	// at creation to the font-atlas `texture`. Keyed by (char,size) so a mesh is
+	// STABLE content: its UV + scale are written once and never mutated again, only
+	// its position moves (see glyphMeshesByKey rationale above).
+	function acquireGlyph(texture, key, color, opacity) {
+		const occ = glyphUsage.get(key) || 0;
+		glyphUsage.set(key, occ + 1);
+		let bucket = glyphMeshesByKey.get(key);
+		if (!bucket) { bucket = []; glyphMeshesByKey.set(key, bucket); }
+		let mesh = bucket[occ];
 		if (!mesh) {
 			const geom = newQuadGeometry();
-			const mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+			// Bake colour + opacity into the material AT CONSTRUCTION (before add), so
+			// the host's creation record carries the final tint. If we instead set
+			// them after container.add, that colour change rides a MATERIAL-UPDATE for
+			// a material the host has not registered yet -> rejected MATERIAL_NOT_OWNED
+			// -> the glyph stays the default white and dark text vanishes. (host per-
+			// frame material updates are unreliable; creation-time material values are
+			// the faithful channel.)
+			const mat = new THREE.MeshBasicMaterial({
+				map: texture, color: color.getHex(), opacity, transparent: true,
+				depthWrite: false, side: THREE.DoubleSide,
+			});
+			mat.__colorHex = color.getHex();
+			mat.__op = opacity;
 			mesh = new THREE.Mesh(geom, mat);
 			mesh.frustumCulled = false;
-			glyphPool[glyphIndex] = mesh;
-			container.add(mesh);          // published here, WITH map already bound
+			bucket[occ] = mesh;
+			allGlyphMeshes.push(mesh);
+			container.add(mesh);          // published here, WITH map + colour bound
 			glyphMapAssignCount += 1;     // one-time bind at creation
 		}
-		glyphIndex += 1;
 		mesh.visible = true;
 		return mesh;
 	}
@@ -396,19 +447,19 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 		// --- frame lifecycle (non-standard helpers the host calls) --------
 		beginFrame() {
 			rectIndex = 0;
-			glyphIndex = 0;
 			drawCounter = 0;
 			tf = [1, 0, 0, 1, 0, 0];
-			// Image meshes are bucketed by texture; hide all and reset the per-
-			// texture occurrence counters. Each is re-shown (transform only) as it
-			// is drawn.
+			// Image + glyph meshes are bucketed by content (texture / char+size);
+			// hide all and reset the per-key occurrence counters. Each is re-shown
+			// (position only) as it is drawn this frame.
 			for (let i = 0; i < allImageMeshes.length; i += 1) allImageMeshes[i].visible = false;
 			imageUsage.clear();
+			for (let i = 0; i < allGlyphMeshes.length; i += 1) allGlyphMeshes[i].visible = false;
+			glyphUsage.clear();
 		},
 		endFrame() {
 			for (let i = rectIndex; i < rectPool.length; i += 1) rectPool[i].visible = false;
-			for (let i = glyphIndex; i < glyphPool.length; i += 1) glyphPool[i].visible = false;
-			// Image meshes left unused this frame are already hidden (beginFrame).
+			// Image + glyph meshes left unused this frame are already hidden (beginFrame).
 		},
 
 		// --- transform ----------------------------------------------------
@@ -544,9 +595,17 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 				region = { dx: p[0] - dw / 2, dy: p[1] - dh / 2, dw, dh, sx: sTexX, sy: sTexY, sw: sTexW, sh: sTexH };
 			}
 
+			// Content key: for atlas sprites (framed) include the source region and
+			// dest size so each mesh is stable content (UV+scale written once); for
+			// plain full-image backgrounds keep it texture-only so a scrolling
+			// background does not spawn unbounded meshes.
+			const uid = handle.texture.uuid;
+			const key = (handle.frames && handle.frames.length)
+				? `${uid}|${Math.round(region.sx)},${Math.round(region.sy)},${Math.round(region.sw)},${Math.round(region.sh)}|${Math.round(region.dw)}x${Math.round(region.dh)}`
+				: uid;
 			// Mesh is bucketed by (and created bound to) this texture, so the host
 			// publishes it at creation and material.map is never reassigned.
-			const mesh = acquireImage(handle.texture);
+			const mesh = acquireImage(handle.texture, key);
 			setOpacity(mesh.material, this.globalAlpha);
 			// Rewrite the sub-region UVs only when they change (cheap 8-float guard).
 			const sig = `${region.sx},${region.sy},${region.sw},${region.sh},${texW},${texH}`;
@@ -587,10 +646,16 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 						region = { dx: p[0] - dw / 2, dy: p[1] - dh / 2, dw, dh, sx: rec.ax, sy: rec.ay, sw: rec.cw, sh: rec.ch2 };
 					}
 					if (region) {
-						// Bound to the font-atlas texture at creation (never reassigned).
-						const mesh = acquireGlyph(atlas.texture);
-						setColor(mesh.material, color); // white glyph * colour = fill colour
-						setOpacity(mesh.material, op);
+						// Keyed by (char,font,colour,opacity) so this mesh only ever
+						// draws this glyph at this size AND tint: UV, scale AND material
+						// colour/opacity are written once at creation and never mutated,
+						// only position varies. Colour MUST be in the key: the host lags
+						// a material-colour change on a reused mesh exactly like it lags a
+						// scale change, so a glyph reused across a white->dark tint would
+						// stay white (invisible on light UI) otherwise.
+						// colour + opacity are baked into the material at creation inside
+						// acquireGlyph (they are part of the key), so NO post-add setColor.
+						const mesh = acquireGlyph(atlas.texture, `${str[i]}|${this.font}|${color.getHexString()}|${op.toFixed(3)}`, color, op);
 						const uvSig = `${region.sx},${region.sy},${region.sw},${region.sh}`;
 						if (mesh.__uvSig !== uvSig) {
 							writeRegionUV(mesh.geometry, region.sx, region.sy, region.sw, region.sh, atlas.texW, atlas.texH);
@@ -647,16 +712,21 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 			if (!allImageMeshes[i].material.map) imageNullMap += 1;
 		}
 		let glyphNullMap = 0;
-		for (let i = 0; i < glyphPool.length; i += 1) if (!glyphPool[i].material.map) glyphNullMap += 1;
+		let glyphVisible = 0;
+		for (let i = 0; i < allGlyphMeshes.length; i += 1) {
+			if (allGlyphMeshes[i].visible) glyphVisible += 1;
+			if (!allGlyphMeshes[i].material.map) glyphNullMap += 1;
+		}
 		return {
 			rectQuads: rectIndex,
 			imageQuads: imageVisible,
-			glyphQuads: glyphIndex,
-			totalQuads: rectIndex + imageVisible + glyphIndex,
+			glyphQuads: glyphVisible,
+			totalQuads: rectIndex + imageVisible + glyphVisible,
 			rectPool: rectPool.length,
 			imagePool: allImageMeshes.length,
 			imageBuckets: imageMeshesByTex.size,
-			glyphPool: glyphPool.length,
+			glyphPool: allGlyphMeshes.length,
+			glyphBuckets: glyphMeshesByKey.size,
 			imageMapAssignCount,
 			glyphMapAssignCount,
 			// Proof of bind-at-creation: no textured mesh has a null map.
@@ -687,13 +757,15 @@ export function createCanvas2DSceneContext({ scene, container, canvasWidth, canv
 	ctx.dispose = () => {
 		for (const mesh of rectPool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
 		for (const mesh of allImageMeshes) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
-		for (const mesh of glyphPool) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
+		for (const mesh of allGlyphMeshes) { mesh.geometry.dispose(); mesh.material.dispose(); container.remove(mesh); }
 		if (fontAtlas) fontAtlas.texture.dispose();
 		rectPool.length = 0;
 		allImageMeshes.length = 0;
 		imageMeshesByTex.clear();
 		imageUsage.clear();
-		glyphPool.length = 0;
+		allGlyphMeshes.length = 0;
+		glyphMeshesByKey.clear();
+		glyphUsage.clear();
 		fontAtlas = null;
 	};
 

@@ -102,8 +102,8 @@ export function createSceneGraphImageCache({
 		const tex = new THREE.CanvasTexture(canvas);
 		tex.flipY = false;                    // top-left origin UV convention
 		tex.colorSpace = THREE.SRGBColorSpace;
-		tex.minFilter = THREE.NearestFilter;  // crisp sprites (no mip blur)
-		tex.magFilter = THREE.NearestFilter;
+		tex.minFilter = THREE.LinearFilter;   // smooth scaling (no mip blur, no aliasing)
+		tex.magFilter = THREE.LinearFilter;
 		tex.generateMipmaps = false;
 		tex.needsUpdate = true;               // snapshotted ONCE at creation
 		return tex;
